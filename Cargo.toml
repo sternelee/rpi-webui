@@ -31,8 +31,8 @@ name = "rpi_webui_extension"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Local development path against the sibling monorepo checkout. Switch to a
-# git rev once the native_catalog support lands on rpi-httpcore's main branch.
+# Vendored rpi-httpcore with native_catalog support (crates.io 0.1.36 does
+# not ship it yet). Switch to crates.io once the patch is published upstream.
 rpi-httpcore = { path = "crates/rpi-httpcore", version = "0.1.36" }
 rpi-plugin-sdk = { version = "=0.31.0", features = ["stdio"] }
 axum = "0.8.9"

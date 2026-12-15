@@ -29,8 +29,8 @@ it by default.
 
 - `rpi` 1.0.1 or compatible (tested with `rpi-plugin-sdk =0.31.0`).
 - Rust 1.88+, Node.js 20+.
-- Local sibling checkout of the monorepo for the patched `rpi-httpcore` /
-  `rpi-extcore` (see [Dependency note](#dependency-note)).
+- Vendored `rpi-httpcore` / `rpi-extcore` under `crates/` (see
+  [Dependency note](#dependency-note)); no external monorepo checkout is needed.
 
 ## Build and run
 
@@ -103,16 +103,18 @@ pointing it at a global directory avoids scattering session files per project.
 
 ## Dependency note
 
-`Cargo.toml` currently points at the sibling checkout:
+`Cargo.toml` currently points at the vendored copy inside this repository:
 
 ```toml
-rpi-httpcore = { path = "../rpi-extension/packages/rpi-httpcore", version = "0.1.36" }
+rpi-httpcore = { path = "crates/rpi-httpcore", version = "0.1.36" }
 ```
 
-That checkout contains the opt-in `native_catalog` support in `rpi-extcore`
-(discover native projects/sessions without mutating the registry) and the
-matching `nativeCatalog` / `--native-catalog` plumbing. Once that change is
-merged and published, replace the path with a git rev or crates.io version.
+The published `rpi-httpcore` 0.1.36 on crates.io does not include the opt-in
+`native_catalog` support yet. This vendored copy (plus its path dependencies
+under `crates/`, such as `rpi-extcore`) carries that patch: discovering
+native projects/sessions without mutating the registry, together with the
+matching `nativeCatalog` / `--native-catalog` plumbing. Once the change is
+merged and published upstream, this can switch to the crates.io release.
 
 ## Verification
 

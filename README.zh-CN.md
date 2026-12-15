@@ -22,7 +22,7 @@
 
 - `rpi` 1.0.1 或兼容版本（已用 `rpi-plugin-sdk =0.31.0` 验证）。
 - Rust 1.88+、Node.js 20+。
-- 本机存在打过 `native_catalog` 补丁的 `rpi-extension` 仓库（见下方"依赖说明"）。
+- 使用仓库内 `crates/` 下 vendored 的 `rpi-httpcore` / `rpi-extcore`（见下方"依赖说明"），无需外部 monorepo checkout。
 
 ## 构建与启动
 
@@ -76,13 +76,13 @@ RUSTFLAGS="-C strip=none" rpi install --path . --force
 
 ## 依赖说明
 
-`Cargo.toml` 当前通过相对路径引用旁边的 monorepo：
+`Cargo.toml` 当前通过相对路径引用本仓库内 vendored 的副本：
 
 ```toml
-rpi-httpcore = { path = "../rpi-extension/packages/rpi-httpcore", version = "0.1.36" }
+rpi-httpcore = { path = "crates/rpi-httpcore", version = "0.1.36" }
 ```
 
-该 checkout 包含了 `rpi-extcore` 中新增的 `native_catalog` 能力（不改动注册表即可发现并读取原生会话）。等这部分合入上游并发布后，可改为 git rev 或 crates.io 版本号。
+crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` 支持。`crates/` 下的这份副本（及其路径依赖如 `rpi-extcore`）携带了这部分补丁：不改动注册表即可发现并读取原生项目/会话，并接通了对应的 `nativeCatalog` / `--native-catalog` 配置。等上游合入并发布后，即可切换回 crates.io 正式版本。
 
 ## 验证情况
 
