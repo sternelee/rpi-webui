@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+### Added
+
+- Initial standalone fork of `rpi-web` without the Android client.
+- Native catalog mode enabled by default (`nativeCatalog: true`): projects and
+  unregistered CLI sessions are discovered directly from the native session
+  root (`sessionDir` in `settings.json`, `--session-dir`, or the default).
+- Separate global/project configuration files (`webui.json`) and supplemental
+  preference registry (`~/.rpi-webui/sessions.json`) so `rpi-webui` and
+  `rpi-web` can run side by side without sharing or overwriting registry state.

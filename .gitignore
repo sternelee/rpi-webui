@@ -1,0 +1,10 @@
+/target/
+**/target/
+/dist/
+*.log
+.rpi/
+.DS_Store
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
+/assets/

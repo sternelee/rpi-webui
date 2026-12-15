@@ -1,0 +1,19 @@
+[package]
+name = "rpi-node-core"
+version = "0.1.2"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Sterne Lee <sternelee@gmail.com>"]
+description = "Transport-neutral node discovery and coordination contracts for rpi"
+readme = "README.md"
+keywords = ["rpi", "node", "discovery", "coordination"]
+categories = ["api-bindings", "network-programming"]
+
+[dependencies]
+futures-core = "0.3"
+serde = "1"
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

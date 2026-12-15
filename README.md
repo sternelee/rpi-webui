@@ -1,0 +1,114 @@
+# rpi-webui
+
+[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
+
+A standalone Web workspace for the native `rpi` Rust agent, forked from
+`rpi-web` with one central change: **the native CLI session directory is the
+source of truth.**
+
+Open it and every project that has CLI sessions appears in the sidebar, with
+all of its past CLI conversations listed — no "Add project" step, no manual
+import, and no dependency on `~/.rpi-web/sessions.json`. There is no Android
+client in this repository.
+
+## How it differs from rpi-web
+
+| | `rpi-web` | `rpi-webui` |
+| --- | --- | --- |
+| Session list | Only sessions registered in `~/.rpi-web/sessions.json` | Scans `~/.rpi/sessions` (or the configured `sessionDir`) directly |
+| Projects | Added manually or created under `projectsRoot` | Discovered automatically from the recorded `cwd` of valid native transcripts |
+| Opening a CLI session | Requires explicit import | Click the conversation; the existing saved-session admission restores it |
+| Supplemental state | Registry holds titles, pin/archive/tags | Optional `~/.rpi-webui/sessions.json` holds only preferences for sessions you touched; it is never required to list sessions |
+| Extras | Android client, `rpi-web` branding | Web + plugin only |
+
+Default `rpi-web` behavior is unchanged: the `native_catalog` switch added to
+`rpi-extcore` / `rpi-httpcore` is off unless enabled, and `rpi-webui` enables
+it by default.
+
+## Requirements
+
+- `rpi` 1.0.1 or compatible (tested with `rpi-plugin-sdk =0.31.0`).
+- Rust 1.88+, Node.js 20+.
+- Local sibling checkout of the monorepo for the patched `rpi-httpcore` /
+  `rpi-extcore` (see [Dependency note](#dependency-note)).
+
+## Build and run
+
+```sh
+# 1. Build the frontend (also runs tsc --noEmit)
+cd frontend
+npm ci
+npm run build
+cd ..
+
+# 2. Build the Rust binary with the frontend embedded
+cargo build --release --locked
+
+# 3. Start the server
+./target/release/rpi-webui --port 3031
+```
+
+Open `http://127.0.0.1:3031`. By default it binds to loopback without a
+password; set a password or bind address the same way as `rpi-web`.
+
+### As an rpi plugin
+
+On macOS, `rpi install --path .` passes its own symbol-stripping step that can
+produce a misaligned `__LINKEDIT` string pool (`dlopen: mis-aligned LINKEDIT
+string pool`). Override the strip flag explicitly for this large cdylib:
+
+```sh
+RUSTFLAGS="-C strip=none" rpi install --path . --force
+```
+
+Then run `rpi --webserver` (or `--web`). Note that `rpi --webserver` and the
+standalone `rpi-webui` binary are the same server.
+
+## Configuration
+
+`rpi-webui` reads:
+
+1. `$RPI_CODING_AGENT_DIR/webui.json` (default `~/.rpi/agent/webui.json`)
+2. `<startup-project>/.rpi/webui.json`
+
+CLI flags override the files. The schema matches `rpi-web`, with two defaults
+changed:
+
+```json
+{
+  "bind": "127.0.0.1",
+  "port": 3030,
+  "nativeCatalog": true,
+  "registry": "~/.rpi-webui/sessions.json"
+}
+```
+
+Set `"nativeCatalog": false` to fall back to registry-only listing.
+
+## Dependency note
+
+`Cargo.toml` currently points at the sibling checkout:
+
+```toml
+rpi-httpcore = { path = "../rpi-extension/packages/rpi-httpcore", version = "0.1.36" }
+```
+
+That checkout contains the opt-in `native_catalog` support in `rpi-extcore`
+(discover native projects/sessions without mutating the registry) and the
+matching `nativeCatalog` / `--native-catalog` plumbing. Once that change is
+merged and published, replace the path with a git rev or crates.io version.
+
+## Verification
+
+- `rpi-extcore`: 571 unit tests pass, including a new test proving unregistered
+  CLI sessions are listed and readable without creating a registry file, while
+  default mode remains registry-only.
+- `rpi-web`: 36 unit tests pass (no regression).
+- `rpi-webui`: 36 unit tests pass; frontend `tsc --noEmit` and `vite build`
+  pass.
+- Live check on macOS (`rpi 1.0.1`): 20 native projects and 104 CLI sessions
+  listed from `~/.rpi/sessions` with no `~/.rpi-webui/` directory created.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

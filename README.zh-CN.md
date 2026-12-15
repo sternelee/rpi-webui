@@ -1,0 +1,84 @@
+# rpi-webui
+
+[English](README.md) · [更新日志](CHANGELOG.md)
+
+从 `rpi-web` 分叉出的独立 Web 工作区，核心变化只有一个：**直接以原生 CLI 会话目录为事实来源。**
+
+启动后，左侧会自动列出所有包含 CLI 会话的项目，点开即可看到该目录下的全部历史对话——无需手动"添加项目"，无需手动导入，也不依赖 `~/.rpi-web/sessions.json`。本仓库不包含 Android 客户端。
+
+## 与 rpi-web 的区别
+
+| | `rpi-web` | `rpi-webui` |
+| --- | --- | --- |
+| 会话列表 | 只显示 `~/.rpi-web/sessions.json` 登记过的会话 | 直接扫描 `~/.rpi/sessions`（或配置的 `sessionDir`） |
+| 项目列表 | 手动添加，或在 `projectsRoot` 下新建 | 根据原生会话头里的 `cwd` 自动发现 |
+| 打开 CLI 会话 | 需要先导入 | 直接点击，走已有的 saved-session 准入流程恢复 |
+| 附加状态 | 注册表保存标题、置顶、归档、标签 | 可选的 `~/.rpi-webui/sessions.json` 只存你操作过的偏好；不创建也能列出全部会话 |
+| 附带内容 | Android 客户端、`rpi-web` 品牌 | 仅 Web + 插件 |
+
+原有 `rpi-web` 的默认行为完全不变：新增的 `native_catalog` 开关默认关闭，只有 `rpi-webui` 默认开启。
+
+## 环境要求
+
+- `rpi` 1.0.1 或兼容版本（已用 `rpi-plugin-sdk =0.31.0` 验证）。
+- Rust 1.88+、Node.js 20+。
+- 本机存在打过 `native_catalog` 补丁的 `rpi-extension` 仓库（见下方"依赖说明"）。
+
+## 构建与启动
+
+```sh
+cd frontend
+npm ci
+npm run build
+cd ..
+
+cargo build --release --locked
+./target/release/rpi-webui --port 3031
+```
+
+浏览器打开 `http://127.0.0.1:3031`。默认只监听本地回环地址且不设置密码，配置方式与 `rpi-web` 一致。
+
+也可以作为 rpi 插件安装：
+
+```sh
+# macOS 上 rpi install 默认的 strip 会破坏大型动态库的对齐，需显式关闭 strip：
+RUSTFLAGS="-C strip=none" rpi install --path . --force
+```
+
+随后运行 `rpi --webserver`（或 `--web`）。
+
+## 配置
+
+依次读取 `$RPI_CODING_AGENT_DIR/webui.json`（默认 `~/.rpi/agent/webui.json`）和 `<启动项目>/.rpi/webui.json`，命令行参数覆盖配置文件。字段与 `rpi-web` 相同，仅默认值不同：
+
+```json
+{
+  "bind": "127.0.0.1",
+  "port": 3030,
+  "nativeCatalog": true,
+  "registry": "~/.rpi-webui/sessions.json"
+}
+```
+
+设为 `"nativeCatalog": false` 可退回仅读注册表的模式。
+
+## 依赖说明
+
+`Cargo.toml` 当前通过相对路径引用旁边的 monorepo：
+
+```toml
+rpi-httpcore = { path = "../rpi-extension/packages/rpi-httpcore", version = "0.1.36" }
+```
+
+该 checkout 包含了 `rpi-extcore` 中新增的 `native_catalog` 能力（不改动注册表即可发现并读取原生会话）。等这部分合入上游并发布后，可改为 git rev 或 crates.io 版本号。
+
+## 验证情况
+
+- `rpi-extcore`：571 个单测通过（含新增测试：不生成注册表文件即可列出并读取 CLI 会话，默认模式仍只读注册表）。
+- `rpi-web`：36 个单测通过，无回归。
+- `rpi-webui`：36 个单测通过；前端 `tsc --noEmit` 与 `vite build` 通过。
+- macOS 真机（`rpi 1.0.1`）：从 `~/.rpi/sessions` 直接列出 20 个项目、104 个 CLI 会话，全程未创建 `~/.rpi-webui/` 目录。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

@@ -1,0 +1,2187 @@
+import {
+  test as base,
+  expect,
+  type Page,
+  type Request,
+  type Route,
+  type WebSocketRoute,
+} from "@playwright/test";
+import { prependRows, rowsFromMessages } from "../src/transcript";
+import { retainEarlierTranscript } from "../src/transcriptWindow";
+
+// All API traffic, including command POSTs, terminates here. No prompt, model,
+// queue mutation, filesystem write, or real host is involved in these tests.
+const A = "loading-a";
+const B = "loading-b";
+const titles = { [A]: "Loading Alpha", [B]: "Loading Beta" };
+const diagnostics = [
+  "get_queue",
+  "get_stats",
+  "get_history",
+  "get_auth_status",
+];
+const catalogs = ["get_available_models", "get_available_thinking_levels"];
+type Json = Record<string, unknown>;
+type Reply = { json: unknown; status?: number };
+type Call = {
+  id: string;
+  kind: string;
+  ordinal: number;
+  url: URL;
+  request: Request;
+};
+
+function latch() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+function deferred<T>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+function snapshot(id: string, extra: Json = {}): Json {
+  return {
+    sessionId: id,
+    status: "ready",
+    lastSeq: 10,
+    messages: [
+      { role: "user", entryId: `${id}-question`, content: `History ${id}` },
+    ],
+    events: [],
+    total: 1,
+    truncated: false,
+    hasMore: false,
+    firstId: `${id}-question`,
+    lastId: `${id}-question`,
+    leafId: `${id}-leaf`,
+    pendingResume: false,
+    pendingDialogs: [],
+    ...extra,
+  };
+}
+
+function state(id: string, extra: Json = {}): Json {
+  return {
+    sessionId: id,
+    modelId: `${id}-model`,
+    provider: "offline",
+    thinkingLevel: "high",
+    activeOperation: null,
+    activeTools: [],
+    queue: { steeringCount: 0, followUpCount: 0 },
+    ...extra,
+  };
+}
+
+function frame(seq: number, event: Json) {
+  return `id: ${seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+const question = {
+  type: "ui_dialog_request",
+  requestId: "live-question",
+  toolCallId: "ask-live",
+  ui: {
+    kind: "selector",
+    question: "Keep the live question?",
+    options: [{ title: "Yes" }],
+  },
+};
+
+class MockHost {
+  calls: Call[] = [];
+  unexpected: string[] = [];
+  sessionWebSocket?: boolean;
+  sessionPush?: boolean;
+  listReads = 0;
+  sessionReads = 0;
+  idleTimeoutSeconds?: number;
+  queueItems: Json[] = [];
+  snapshots: Record<string, Json> = { [A]: snapshot(A), [B]: snapshot(B) };
+  snapshotFailure: Reply | undefined;
+  offline = new Set<string>();
+  previews: Record<string, string> = {};
+  desktopAttached = false;
+  desktopLivePrompt = false;
+  sessionSettlements: Record<string, Json | null> = { [A]: null, [B]: null };
+  sessionLastSeq: Record<string, number> = { [A]: 10, [B]: 10 };
+  states: Record<string, Json> = { [A]: state(A), [B]: state(B) };
+  commands = [
+    "get_state",
+    "get_messages",
+    ...diagnostics,
+    ...catalogs,
+    "set_model",
+    "set_thinking_level",
+    "prompt",
+    "abort",
+    "queue_message",
+    "cancel_queued",
+  ];
+  private holds = new Map<
+    string,
+    {
+      arrived: ReturnType<typeof latch>;
+      release: () => void;
+      wait: Promise<void>;
+      finished: ReturnType<typeof latch>;
+      reply?: Reply;
+    }
+  >();
+  private streams = new Map<string, ReturnType<typeof deferred<string>>>();
+  private closing = false;
+
+  constructor(readonly page: Page) {}
+
+  count(id: string, kind: string) {
+    return this.calls.filter((call) => call.id === id && call.kind === kind)
+      .length;
+  }
+
+  kinds(id: string) {
+    return this.calls.filter((call) => call.id === id).map((call) => call.kind);
+  }
+
+  hold(id: string, kind: string, ordinal = 1, reply?: Reply) {
+    const gate = latch();
+    const ticket = {
+      arrived: latch(),
+      release: gate.release,
+      wait: gate.promise,
+      finished: latch(),
+      reply,
+    };
+    this.holds.set(`${id}:${kind}:${ordinal}`, ticket);
+    return ticket;
+  }
+
+  private stream(id: string, ordinal: number) {
+    const key = `${id}:${ordinal}`;
+    let value = this.streams.get(key);
+    if (!value) {
+      value = deferred<string>();
+      this.streams.set(key, value);
+    }
+    return value;
+  }
+
+  // This releases an actual held EventSource HTTP response, not a synthetic DOM
+  // event or replacement EventSource. A long retry prevents EOF reconnect noise.
+  emit(id: string, events: Array<{ seq: number; event: Json }>, ordinal = 1) {
+    this.stream(id, ordinal).release(
+      "retry: 60000\n\n" +
+        events.map(({ seq, event }) => frame(seq, event)).join(""),
+    );
+  }
+
+  async install() {
+    await this.page.addInitScript(() =>
+      localStorage.setItem("rpi-web-language", "en"),
+    );
+    await this.page.route("**/api/v1/**", async (route: Route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname;
+      const session = (id: string) => ({
+        sessionId: id,
+        projectId: "loading-project",
+        title: titles[id as keyof typeof titles],
+        status: this.offline.has(id) ? "offline" : "ready",
+        createdAt: 1_800_000_000_000,
+        updatedAt: 1_800_000_000_100,
+        lastSeq: this.sessionLastSeq[id] ?? 10,
+        error: null,
+        latestSettlement: this.sessionSettlements[id] ?? null,
+        pinned: false,
+        archived: false,
+      });
+      if (path === "/api/v1/auth" && request.method() === "GET")
+        return route.fulfill({
+          json: { required: false, authenticated: true },
+        });
+      if (path === "/api/v1/capabilities")
+        return route.fulfill({
+          json: {
+            protocol: "rpi",
+            sessionWebSocket: this.sessionWebSocket,
+            sessionPush: this.sessionPush,
+            sessionIdleTimeoutSeconds: this.idleTimeoutSeconds,
+            desktopAttached: this.desktopAttached,
+            desktopLivePrompt: this.desktopLivePrompt,
+            supportedCommands: this.commands,
+            supportedActions: [
+              "projects",
+              "session_metadata",
+              "history",
+              "queue",
+              "stats",
+              "provider_auth",
+            ],
+            parityComplete: false,
+          },
+        });
+      if (path === "/api/v1/projects" && request.method() === "GET")
+        return route.fulfill({
+          json: {
+            projects: [
+              {
+                id: "loading-project",
+                name: "Loading project",
+                path: "/mock/loading",
+                archived: false,
+              },
+            ],
+            defaultProjectId: "loading-project",
+            projectsRoot: "/mock",
+          },
+        });
+      if (path === "/api/v1/projects/loading-project/resources" && request.method() === "GET")
+        return route.fulfill({ json: {
+          version: 1, success: true, operation: "list", scope: url.searchParams.get("scope"),
+          data: { outcome: "observed", resources: [], diagnostics: [] },
+        } });
+      if (path === "/api/v1/sessions" && request.method() === "GET") {
+        this.listReads++;
+        return route.fulfill({ json: { sessions: [session(A), session(B)] } });
+      }
+      // The client probes this before treating a closed event stream as a
+      // retired host, so a live session must answer `ready` here.
+      const single = path.match(/^\/api\/v1\/sessions\/([^/]+)$/);
+      if (single && request.method() === "GET") {
+        this.sessionReads++;
+        return route.fulfill({ json: session(single[1]) });
+      }
+
+      const match = path.match(
+        /^\/api\/v1\/sessions\/([^/]+)\/(open|preview|snapshot|commands|events|run-timings\/query)$/,
+      );
+      if (!match) return this.reject(route, `${request.method()} ${path}`);
+      const id = match[1];
+      const body =
+        match[2] === "commands" ? (request.postDataJSON() as Json) : null;
+      const kind = body ? String(body.type) : match[2];
+      if (![A, B].includes(id))
+        return this.reject(route, `unknown session ${id}`);
+      if (body && !["get_state", ...diagnostics, ...catalogs, "prompt"].includes(kind))
+        return this.reject(route, `unexpected command ${kind}`);
+      if (
+        (["preview", "snapshot", "events"].includes(kind) && request.method() !== "GET") ||
+        (!["preview", "snapshot", "events"].includes(kind) && request.method() !== "POST")
+      )
+        return this.reject(route, `${request.method()} ${kind}`);
+      const ordinal = this.count(id, kind) + 1;
+      this.calls.push({ id, kind, ordinal, url, request });
+      const ticket = this.holds.get(`${id}:${kind}:${ordinal}`);
+      ticket?.arrived.release();
+      if (ticket) await ticket.wait;
+      try {
+        if (kind === "events") {
+          const stream = this.stream(id, ordinal);
+          if (this.closing) stream.release("");
+          const payload = await stream.promise;
+          await route.fulfill({
+            contentType: "text/event-stream",
+            body: payload,
+          });
+        } else if (ticket?.reply) {
+          await route.fulfill(ticket.reply);
+        } else if (kind === "open") {
+          this.offline.delete(id);
+          await route.fulfill({ json: session(id) });
+        } else if (kind === "preview") {
+          const text = this.previews[id];
+          await route.fulfill(text ? {
+            json: {
+              sessionId: id,
+              hasMore: false,
+              messages: [{ role: "user", entryId: `${id}-preview`, content: text }],
+            },
+          } : { status: 204 });
+        } else if (kind === "snapshot") {
+          await route.fulfill(
+            this.snapshotFailure ?? { json: this.snapshots[id] },
+          );
+        } else if (kind === "run-timings/query") {
+          await route.fulfill({
+            json: {
+              timings: [],
+              complete: true,
+              cursor: null,
+              scannedBytes: 0,
+              totalBytes: 0,
+            },
+          });
+        } else {
+          const data: Record<string, unknown> = {
+            get_state: this.states[id],
+            get_queue: { items: this.queueItems, count: this.queueItems.length },
+            get_stats: {
+              messageCount: 1,
+              totalTokens: 100,
+              cachedTokens: 0,
+              uncachedTokens: 100,
+              costTotal: 0,
+            },
+            get_history: {
+              records: [],
+              total: 0,
+              limit: 40,
+              hasMore: false,
+              openOperations: [],
+            },
+            get_auth_status: { providers: [] },
+            get_available_models: {
+              models: [
+                {
+                  id: `${id}-model`,
+                  name: `Catalog ${id}`,
+                  provider: "offline",
+                },
+              ],
+            },
+            get_available_thinking_levels: { levels: ["off", "high"] },
+          };
+          await route.fulfill({
+            json: {
+              type: "response",
+              command: kind,
+              success: true,
+              data: data[kind],
+            },
+          });
+        }
+      } catch (error) {
+        // Releasing a route after its fetch was aborted is expected in the
+        // navigation tests. Do not swallow unrelated fulfillment errors.
+        if (!this.closing && !request.failure()) throw error;
+      } finally {
+        ticket?.finished.release();
+      }
+    });
+  }
+
+  private async reject(route: Route, reason: string) {
+    this.unexpected.push(reason);
+    await route.fulfill({
+      status: 501,
+      json: { error: `Unmocked API: ${reason}` },
+    });
+  }
+
+  async dispose() {
+    this.closing = true;
+    for (const ticket of this.holds.values()) ticket.release();
+    for (const stream of this.streams.values()) stream.release("");
+    await this.page.unrouteAll({ behavior: "wait" });
+  }
+}
+
+const test = base.extend<{ host: MockHost }>({
+  host: async ({ page }, use) => {
+    const host = new MockHost(page);
+    await host.install();
+    try {
+      await use(host);
+    } finally {
+      // Release every outstanding route even when an assertion fails.
+      await host.dispose();
+      expect(
+        host.unexpected,
+        "no test may fall through to a real API or send a mutation",
+      ).toEqual([]);
+    }
+  },
+});
+
+const composer = (page: Page) => page.locator(".composer textarea");
+const send = (page: Page) =>
+  page.getByRole("button", { name: "Send message", exact: true });
+const abort = (page: Page) =>
+  page.getByRole("button", { name: "Abort", exact: true });
+const model = (page: Page) =>
+  page.getByRole("button", { name: "Choose model", exact: true });
+const rows = (page: Page) => page.locator(".message.user .message-body");
+
+async function start(page: Page, host: MockHost, id = A) {
+  await page.goto(`/?session=${id}`);
+  await expect.poll(() => host.count(id, "open")).toBeGreaterThanOrEqual(1);
+}
+
+async function select(page: Page, id: string) {
+  await page
+    .getByRole("button", {
+      name: new RegExp(`^${titles[id as keyof typeof titles]}`),
+    })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`session=${id}`));
+}
+
+async function received(host: MockHost, id: string, kind: string, count = 1) {
+  await expect.poll(() => host.count(id, kind)).toBe(count);
+}
+
+async function hydrated(page: Page, host: MockHost, id = A) {
+  await received(host, id, "get_available_thinking_levels");
+  await expect(model(page)).toContainText(`Catalog ${id}`);
+}
+
+function stateReply(id: string, extra: Json = {}): Reply {
+  return {
+    json: {
+      type: "response",
+      command: "get_state",
+      success: true,
+      data: state(id, extra),
+    },
+  };
+}
+
+// Give React/browser microtasks a render boundary, without a speed threshold or
+// networkidle (held SSE responses deliberately never become idle).
+async function rendered(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+}
+
+test("conversation supports immersive full-screen viewing and Escape exit", async ({
+  page,
+  host,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page, host);
+  const workspace = page.locator(".workspace");
+  await page
+    .getByRole("button", { name: "Immersive view", exact: true })
+    .click();
+  await expect(workspace).toHaveClass(/workspace--immersive/);
+  await expect(page.locator(".toolbar")).toBeHidden();
+  await expect(page.locator(".composer-area")).toBeHidden();
+  await expect(page.locator(".sidebar")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Exit immersive view", exact: true }),
+  ).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(workspace).not.toHaveClass(/workspace--immersive/);
+  await expect(page.locator(".toolbar")).toBeVisible();
+});
+
+for (const huawei of [false, true]) {
+test(`mobile fullscreen hides browser chrome but keeps the composer visible (${huawei ? "Huawei" : "default"})`, async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+    ...(huawei
+      ? { userAgent: "Mozilla/5.0 (Linux; HarmonyOS 4.0) HuaweiBrowser/13.0" }
+      : {}),
+  });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const state = { entered: 0, exited: 0 };
+      (window as Window & { fullscreenProbe?: typeof state }).fullscreenProbe =
+        state;
+      Object.defineProperty(Element.prototype, "requestFullscreen", {
+        configurable: true,
+        value: () => {
+          state.entered++;
+          Object.defineProperty(document, "fullscreenElement", {
+            configurable: true,
+            value: document.documentElement,
+          });
+          document.dispatchEvent(new Event("fullscreenchange"));
+          return Promise.resolve();
+        },
+      });
+      Object.defineProperty(Document.prototype, "exitFullscreen", {
+        configurable: true,
+        value: () => {
+          state.exited++;
+          Object.defineProperty(document, "fullscreenElement", {
+            configurable: true,
+            value: null,
+          });
+          document.dispatchEvent(new Event("fullscreenchange"));
+          return Promise.resolve();
+        },
+      });
+    });
+    const embeddedHost = new MockHost(page);
+    await embeddedHost.install();
+    try {
+      await start(page, embeddedHost);
+      const workspace = page.locator(".workspace");
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      expect(await page.locator(".composer-area").isVisible()).toBe(true);
+
+      await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+      expect(
+        await page.evaluate(
+          () =>
+            (window as Window & { fullscreenProbe: { entered: number } })
+              .fullscreenProbe.entered,
+        ),
+      ).toBe(1);
+      // Other browsers keep the untouched 0.1.85 behaviour (no page class:
+      // the browser paints the cutout row itself). Huawei Browser extends the
+      // WebView under the cutout, so only it gets a scoped black strip (#165).
+      await expect(workspace).not.toHaveClass(/workspace--immersive/);
+      if (huawei) {
+        await expect(workspace).toHaveClass(/workspace--huawei-fullscreen/);
+        expect(
+          await page.locator(".toolbar").evaluate((element) => ({
+            paddingTop: parseFloat(getComputedStyle(element).paddingTop),
+            backgroundImage: getComputedStyle(element).backgroundImage,
+          })),
+        ).toMatchObject({
+          paddingTop: expect.any(Number),
+          backgroundImage: expect.stringContaining("rgb(0, 0, 0)"),
+        });
+        expect(
+          await page
+            .locator(".toolbar")
+            .evaluate((element) => parseFloat(getComputedStyle(element).paddingTop)),
+        ).toBeGreaterThanOrEqual(32);
+      } else {
+        await expect(workspace).toHaveClass(/^workspace$/);
+      }
+      await expect(page.locator(".composer-area")).toBeVisible();
+      await expect(page.locator(".toolbar")).toBeVisible();
+      await expect(page.locator(".immersive-exit")).toHaveCount(0);
+
+      const sidebarToggle = page.getByRole("button", {
+        name: "Toggle sidebar",
+        exact: true,
+      });
+      await expect(sidebarToggle).toBeVisible();
+      await sidebarToggle.click();
+      await expect(page.locator("aside.sidebar.open")).toBeVisible();
+
+      const fullscreenToggle = page.locator(".toolbar").getByRole("button", {
+        name: "Exit fullscreen",
+        exact: true,
+      });
+      await expect(fullscreenToggle).toBeVisible();
+      await fullscreenToggle.evaluate((button: HTMLButtonElement) =>
+        button.click(),
+      );
+      expect(
+        await page.evaluate(
+          () =>
+            (window as Window & { fullscreenProbe: { exited: number } })
+              .fullscreenProbe.exited,
+        ),
+      ).toBe(1);
+      await expect(workspace).not.toHaveClass(/workspace--huawei-fullscreen/);
+      await expect(workspace).toHaveClass(/^workspace$/);
+      await expect(page.locator(".toolbar")).toBeVisible();
+      await expect(page.locator(".composer-area")).toBeVisible();
+    } finally {
+      await embeddedHost.dispose();
+      expect(embeddedHost.unexpected).toEqual([]);
+    }
+  } finally {
+    await context.close();
+  }
+});
+}
+
+async function attemptComposerWrites(page: Page) {
+  await expect(composer(page)).toHaveJSProperty("readOnly", true);
+  await expect(composer(page)).toHaveValue("Draft from an earlier visit");
+  await expect(send(page)).toBeDisabled();
+  await composer(page).press("Enter");
+  await page.locator(".composer-area").evaluate((form: HTMLFormElement) =>
+    form.requestSubmit(),
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Queue a follow-up…" }),
+  ).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("Draft from an earlier visit");
+}
+
+for (const fails of [false, true]) {
+  test(`saved preview stays read-only while open ${fails ? "fails" : "waits for the live snapshot"}`, async ({
+    page,
+    host,
+  }) => {
+    host.offline.add(A);
+    host.previews[A] = "Saved preview only";
+    await page.addInitScript((id) => {
+      localStorage.setItem("rpi-session-drafts", JSON.stringify({
+        [id]: "Draft from an earlier visit",
+      }));
+    }, A);
+    const opening = host.hold(A, "open", 1, fails ? {
+      status: 503,
+      json: { error: "Unable to open fixture" },
+    } : undefined);
+    const history = host.hold(A, "snapshot");
+    await start(page, host);
+    await expect(rows(page)).toHaveText("Saved preview only");
+    await page.locator(".slim-metrics-more").click();
+    await attemptComposerWrites(page);
+    expect(host.count(A, "snapshot")).toBe(0);
+    expect(host.count(A, "events")).toBe(0);
+
+    opening.release();
+    if (fails) {
+      await expect(page.locator(".error-banner")).toContainText("Unable to open fixture");
+      await expect(rows(page)).toHaveText("Saved preview only");
+      await attemptComposerWrites(page);
+      expect(host.count(A, "snapshot")).toBe(0);
+      expect(host.count(A, "events")).toBe(0);
+      await select(page, B);
+      await expect(rows(page)).toHaveText(`History ${B}`);
+    } else {
+      await received(host, A, "snapshot");
+      await expect(rows(page)).toHaveText("Saved preview only");
+      await attemptComposerWrites(page);
+      history.release();
+      await expect(rows(page)).toHaveText(`History ${A}`);
+      await expect(composer(page)).toBeEditable();
+      await expect(send(page)).toBeEnabled();
+      await received(host, A, "events");
+      expect(host.calls.find((call) => call.kind === "events")?.url.searchParams.get("after")).toBe("10");
+      host.emit(A, [{ seq: 11, event: {
+        type: "message_end",
+        message: { role: "user", content: "Replayed live message" },
+      } }]);
+      await expect(rows(page)).toHaveText([`History ${A}`, "Replayed live message"]);
+    }
+    expect(host.count(A, "prompt")).toBe(0);
+  });
+}
+
+const historyMessages = (prefix: string, start: number, end: number) =>
+  Array.from({ length: end - start }, (_, index) => ({
+    role: "user",
+    entryId: `${prefix}-${start + index}`,
+    content: `${prefix} message ${start + index}`,
+  }));
+
+for (const overlapping of [true, false]) {
+  test(`a fresh tab reconciles a saved preview ${overlapping ? "with shared history" : "after a branch change"}`, async ({
+    page,
+    host,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    host.offline.add(A);
+    const saved = historyMessages("Saved", 0, 24);
+    const recent = overlapping
+      ? [...saved.slice(12), ...historyMessages("Saved", 24, 25)]
+      : historyMessages("Other branch", 0, 14);
+    host
+      .hold(A, "preview", 1, {
+        json: { sessionId: A, hasMore: false, messages: saved },
+      })
+      .release();
+    const opening = host.hold(A, "open");
+    const live = host.hold(A, "snapshot", 1, {
+      json: snapshot(A, {
+        messages: recent,
+        firstId: recent[0].entryId,
+        hasMore: true,
+      }),
+    });
+    await start(page, host);
+    await expect(rows(page)).toHaveCount(24);
+    await expect(composer(page)).toHaveJSProperty("readOnly", true);
+    opening.release();
+    await live.arrived.promise;
+    await expect(rows(page)).toHaveCount(24);
+    live.release();
+    await expect(composer(page)).toBeEditable();
+    const expected = overlapping ? [...saved, recent.at(-1)!] : recent;
+    await expect(rows(page)).toHaveText(
+      expected.map((message) => message.content),
+    );
+    expect(host.count(A, "snapshot")).toBe(1);
+    expect(host.count(A, "get_messages")).toBe(0);
+    await expect(
+      page.getByRole("button", { name: "Load earlier messages" }),
+    ).toHaveCount(overlapping ? 0 : 1);
+  });
+}
+
+test("revisiting a cached session keeps its loaded earlier page without fetching it twice", async ({
+  page,
+  host,
+}) => {
+  const first = historyMessages("Current", 12, 26);
+  const older = historyMessages("Current", 4, 12);
+  const next = [...first.slice(1), ...historyMessages("Current", 26, 27)];
+  host.snapshots[A] = snapshot(A, {
+    messages: first,
+    firstId: first[0].entryId,
+    hasMore: true,
+  });
+  const cursors: string[] = [];
+  await page.route(`**/api/v1/sessions/${A}/commands`, (route) => {
+    const request = route.request().postDataJSON();
+    if (request.type !== "get_messages") return route.fallback();
+    cursors.push(request.beforeId);
+    return route.fulfill({
+      json: {
+        type: "response",
+        command: "get_messages",
+        success: true,
+        data: { messages: older, firstId: older[0].entryId, hasMore: true },
+      },
+    });
+  });
+  await start(page, host);
+  const load = page.getByRole("button", { name: "Load earlier messages" });
+  await expect(load).toBeEnabled();
+  await load.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(rows(page)).toHaveCount(22);
+  await select(page, B);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  const reopened = host.hold(A, "snapshot", 2, {
+    json: snapshot(A, {
+      messages: next,
+      firstId: next[0].entryId,
+      hasMore: true,
+    }),
+  });
+  await select(page, A);
+  await reopened.arrived.promise;
+  await expect(rows(page)).toHaveCount(22);
+  reopened.release();
+  await expect(rows(page)).toHaveText(
+    [...older, ...first, next.at(-1)!].map((message) => message.content),
+  );
+  expect(cursors).toEqual([first[0].entryId]);
+  await expect(load).toBeEnabled();
+  await load.evaluate((button: HTMLButtonElement) => button.click());
+  await expect
+    .poll(() => cursors)
+    .toEqual([first[0].entryId, older[0].entryId]);
+});
+
+test("a run-boundary snapshot keeps the first loaded row when its window advances", async ({
+  page,
+  host,
+}) => {
+  const initial = historyMessages("Recent", 0, 40);
+  const advanced = historyMessages("Recent", 1, 41);
+  host.snapshots[A] = snapshot(A, {
+    messages: initial,
+    firstId: initial[0].entryId,
+    hasMore: false,
+  });
+  await start(page, host);
+  await expect(rows(page)).toHaveCount(40);
+  await received(host, A, "events");
+  host.snapshots[A] = snapshot(A, {
+    messages: advanced,
+    firstId: advanced[0].entryId,
+    lastSeq: 11,
+    hasMore: true,
+  });
+  host.emit(A, [
+    { seq: 11, event: { type: "agent_settled", outcome: "completed" } },
+  ]);
+  await received(host, A, "snapshot", 2);
+  await expect(rows(page).last()).toHaveText("Recent message 40");
+  expect(host.count(A, "get_messages")).toBe(0);
+  await expect(rows(page).first()).toHaveText("Recent message 0");
+});
+
+test("a snapshot starting at a tool result retains calls from earlier native entries", () => {
+  const prefix = [
+    { role: "user", entryId: "question", content: "Read the files" },
+    {
+      role: "assistant",
+      entryId: "calls",
+      content: [
+        { type: "toolCall", id: "a", name: "read", arguments: { path: "a" } },
+        { type: "toolCall", id: "b", name: "read", arguments: { path: "b" } },
+      ],
+    },
+  ];
+  const results = ["a", "b"].map((id) => ({
+    role: "toolResult",
+    entryId: `result-${id}`,
+    toolCallId: id,
+    toolName: "read",
+    content: [{ type: "text", text: id }],
+  }));
+  const earlier = {
+    firstId: "question",
+    hasMore: false,
+    messages: [...prefix, ...results],
+    rows: prependRows(rowsFromMessages(prefix), rowsFromMessages(results)),
+  };
+  const retained = retainEarlierTranscript(
+    { firstId: "later", messages: historyMessages("Later", 0, 1) },
+    earlier,
+    { firstId: "result-a", messages: results, hasMore: true },
+  );
+  expect(retained?.firstId).toBe("question");
+  const tools = prependRows(
+    retained?.rows ?? [],
+    rowsFromMessages(results),
+  ).filter((row) => row.kind === "tool");
+  expect(tools.map((row) => row.args)).toEqual([{ path: "a" }, { path: "b" }]);
+});
+
+test("late previews cannot paint after navigation or a live snapshot", async ({ page, host }) => {
+  host.offline.add(A);
+  host.offline.add(B);
+  host.previews[A] = "Abandoned preview";
+  host.previews[B] = "Obsolete preview";
+  const obsolete = host.hold(A, "preview");
+  const opening = host.hold(A, "open");
+  const late = host.hold(B, "preview");
+  await start(page, host);
+  await obsolete.arrived.promise;
+  await select(page, B);
+  await late.arrived.promise;
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  for (const id of [A, B]) {
+    const request = host.calls.find((call) => call.id === id && call.kind === "preview")!.request;
+    await expect.poll(() => request.failure()?.errorText ?? "").toMatch(/abort|cancel/i);
+  }
+  obsolete.release();
+  opening.release();
+  late.release();
+  await Promise.all([obsolete.finished.promise, opening.finished.promise, late.finished.promise]);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  expect(host.count(A, "snapshot")).toBe(0);
+});
+
+test("desktop attachment reads the requested live session without opening or mutating it", async ({
+  page,
+  host,
+}) => {
+  host.desktopAttached = true;
+  host.sessionWebSocket = true;
+  host.sessionPush = true;
+  host.snapshots[B] = snapshot(B, {
+    status: "running",
+    events: [{
+      seq: 9,
+      event: { type: "message_update", message: {
+        role: "assistant", content: [{ type: "text", text: "Already streamed on desktop" }],
+      } },
+    }],
+  });
+  await page.goto(`/?session=${B}`);
+  await expect(page.getByText("Desktop · Read-only")).toBeVisible();
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await expect(page.getByText("Already streamed on desktop")).toBeVisible();
+  await received(host, B, "events");
+  expect(host.calls.find((call) => call.kind === "snapshot")?.url.searchParams.get("includeLive")).toBe("true");
+  expect(host.calls.find((call) => call.kind === "events")?.url.searchParams.get("after")).toBe("10");
+  await expect(page.locator(".composer-area")).toHaveCount(0);
+  host.emit(B, [{
+    seq: 11,
+    event: { type: "message_end", message: {
+      role: "assistant", content: [{ type: "text", text: "Live desktop reply" }],
+    } },
+  }]);
+  await expect(page.getByText("Live desktop reply")).toBeVisible();
+  await expect(page.getByText("Already streamed on desktop")).toHaveCount(0);
+  expect(host.kinds(A)).toEqual([]);
+  expect(host.calls.filter((call) => call.request.method() !== "GET").map((call) => call.kind)).toEqual([]);
+});
+
+test("desktop browser sends only through the opted-in live prompt route", async ({
+  page,
+  host,
+}) => {
+  host.desktopAttached = true;
+  host.desktopLivePrompt = true;
+  // Keep a controllable event stream open across the held POST response.
+  await page.addInitScript(() => {
+    class DesktopEventSource extends EventTarget {
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        super();
+        window.addEventListener("desktop-fixture-open", () => {
+          if (this.readyState === 2) return;
+          this.readyState = 1;
+          this.onopen?.();
+        });
+        window.addEventListener("desktop-fixture-disconnect", () => {
+          if (this.readyState !== 1) return;
+          this.readyState = 0;
+          this.onerror?.();
+        });
+      }
+      close() {
+        this.readyState = 2;
+      }
+    }
+    Object.defineProperty(window, "EventSource", { value: DesktopEventSource });
+  });
+  const promptArrived = latch();
+  const releasePrompt = latch();
+  const submissions: unknown[] = [];
+  await page.route(`**/api/v1/sessions/${B}/prompt`, async (route) => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) {
+      promptArrived.release();
+      await releasePrompt.promise;
+      return route.fulfill({
+        status: 502,
+        json: { error: "The upstream response was lost" },
+      });
+    }
+    return route.fulfill({
+      json: { type: "response", command: "prompt", success: true },
+    });
+  });
+  await page.goto(`/?session=${B}`);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  const composer = page.locator(".composer textarea");
+  const send = page.getByRole("button", { name: "Send message" });
+  await expect(composer).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("desktop-fixture-open")),
+      );
+      return composer.count();
+    })
+    .toBe(1);
+  await composer.fill("你".repeat(6000));
+  await send.click();
+  await expect(page.getByText("The message exceeds 16 KiB.")).toBeVisible();
+  expect(submissions).toEqual([]);
+  try {
+    await composer.fill("Continue on the desktop");
+    await send.click();
+    await promptArrived.promise;
+    await expect(send).toBeDisabled();
+  } finally {
+    releasePrompt.release();
+  }
+  await expect(
+    page.getByText(/Work did not confirm the message/),
+  ).toBeVisible();
+  await expect(composer).toHaveValue("Continue on the desktop");
+  expect(submissions).toEqual([{ message: "Continue on the desktop" }]);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("desktop-fixture-disconnect")),
+  );
+  await expect(composer).toHaveCount(0);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("desktop-fixture-open")),
+  );
+  await expect(composer).toHaveValue("Continue on the desktop");
+  await send.click();
+  await expect(composer).toHaveValue("");
+  expect(submissions).toHaveLength(2);
+  expect(host.calls.filter((call) => call.request.method() !== "GET")).toEqual(
+    [],
+  );
+});
+
+test("a missing desktop session never falls back to another session", async ({ page, host }) => {
+  host.desktopAttached = true;
+  await page.goto("/?session=missing");
+  await expect(page.getByText("Desktop session missing was not found.")).toBeVisible();
+  expect(host.calls).toEqual([]);
+});
+
+test("an inactive desktop session reports that it is offline without reopening it", async ({ page, host }) => {
+  host.desktopAttached = true;
+  host.snapshotFailure = { status: 404, json: { error: "not found" } };
+  await page.goto(`/?session=${B}`);
+  await expect(page.getByText("This desktop session is no longer running.")).toBeVisible();
+  expect(host.kinds(B)).toEqual(["snapshot"]);
+});
+
+test("open finishes before a bounded snapshot, and snapshot paints/connects before state", async ({
+  page,
+  host,
+}) => {
+  const opening = host.hold(A, "open");
+  const history = host.hold(A, "snapshot");
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await rendered(page);
+  expect(host.kinds(A)).toEqual(["open"]);
+  opening.release();
+  await received(host, A, "snapshot");
+  const query = host.calls.find(
+    (call) => call.id === A && call.kind === "snapshot",
+  )!.url.searchParams;
+  expect(query.get("limit")).toBe("40");
+  expect(query.get("includeHistory")).toBe("false");
+  await rendered(page);
+  expect(host.count(A, "get_state")).toBe(0);
+  history.release();
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await received(host, A, "events");
+  await received(host, A, "get_state");
+  expect(
+    host.calls
+      .find((call) => call.kind === "events")!
+      .url.searchParams.get("after"),
+  ).toBe("10");
+  expect(
+    host
+      .kinds(A)
+      .filter((kind) => catalogs.includes(kind) || diagnostics.includes(kind)),
+  ).toEqual([]);
+  await composer(page).fill("Local draft, never submitted");
+  await expect(send(page)).toBeEnabled();
+  metadata.release();
+  await hydrated(page, host);
+});
+
+test("hydration precedes catalog warmups, then diagnostics wait 450ms and serialize queue, stats, and auth", async ({
+  page,
+  host,
+}) => {
+  const now = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now);
+  const metadata = host.hold(A, "get_state");
+  const models = host.hold(A, catalogs[0]);
+  const thinking = host.hold(A, catalogs[1]);
+  const idleDiagnostics = ["get_queue", "get_stats", "get_auth_status"];
+  const stages = idleDiagnostics.map((kind) => host.hold(A, kind));
+  await start(page, host);
+  await expect(rows(page)).toBeVisible();
+  await received(host, A, "get_state");
+  await page.clock.runFor(500);
+  expect(
+    host
+      .kinds(A)
+      .filter((kind) => catalogs.includes(kind) || diagnostics.includes(kind)),
+  ).toEqual([]);
+  metadata.release();
+  await received(host, A, catalogs[0]);
+  await page.clock.runFor(500);
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual(
+    [],
+  );
+  models.release();
+  await received(host, A, catalogs[1]);
+  await page.clock.runFor(500);
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual(
+    [],
+  );
+  thinking.release();
+  await thinking.finished.promise;
+  await hydrated(page, host);
+  await page.clock.runFor(0);
+  await page.clock.runFor(449);
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual(
+    [],
+  );
+  await page.clock.runFor(1);
+  for (let index = 0; index < idleDiagnostics.length; index++) {
+    await received(host, A, idleDiagnostics[index]);
+    expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual(
+      idleDiagnostics.slice(0, index + 1),
+    );
+    stages[index].release();
+  }
+  expect(host.count(A, "get_history")).toBe(0);
+});
+
+test("known snapshot status replays captured events immediately, without late state clearing busy", async ({
+  page,
+  host,
+}) => {
+  host.snapshots[A] = snapshot(A, {
+    events: [
+      { seq: 11, event: { type: "operation_accepted", runId: "snapshot-run" } },
+    ],
+    lastSeq: 11,
+  });
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await expect(abort(page)).toBeEnabled();
+  await received(host, A, "events");
+  expect(
+    host.calls
+      .find((call) => call.kind === "events")!
+      .url.searchParams.get("after"),
+  ).toBe("11");
+  metadata.release();
+  await hydrated(page, host);
+  await expect(abort(page)).toBeEnabled();
+});
+
+test("held live SSE makes the session busy before metadata and stale idle state cannot undo it", async ({
+  page,
+  host,
+}) => {
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await received(host, A, "events");
+  host.emit(A, [
+    { seq: 11, event: { type: "operation_accepted", runId: "live-run" } },
+  ]);
+  await expect(abort(page)).toBeEnabled();
+  metadata.release();
+  await hydrated(page, host);
+  await expect(abort(page)).toBeEnabled();
+  await expect(rows(page)).toHaveText(`History ${A}`);
+});
+
+const socketPattern = /\/api\/v1\/sessions\/[^/]+\/socket\?/;
+const epoch = "e8087791-c260-4b81-9135-062479320967";
+
+function socketFrame(socket: WebSocketRoute, data: Json, id?: number) {
+  socket.send(JSON.stringify({ event: data.type, id, data }));
+}
+
+function liveMessage(content: string) {
+  return { type: "message_start", message: { role: "user", content } };
+}
+
+test("the push connection replaces the session list and active queue timers", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.sessionPush = true;
+  host.idleTimeoutSeconds = 6;
+  host.snapshots[A] = snapshot(A, { status: "running", eventEpoch: epoch });
+  const now = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now);
+  const connected = deferred<WebSocketRoute>();
+  await page.routeWebSocket(socketPattern, (socket) => connected.release(socket));
+  await start(page, host);
+  const socket = await connected.promise;
+  await hydrated(page, host);
+  await expect(page.locator(".working-indicator")).toBeVisible();
+  expect(Object.fromEntries(new URL(socket.url()).searchParams)).toEqual({
+    after: "10",
+    eventEpoch: epoch,
+    push: "1",
+  });
+  const reads = () => ({ list: host.listReads, queue: host.count(A, "get_queue") });
+  const initial = reads();
+  await page.clock.runFor(20_000);
+  expect(reads()).toEqual(initial);
+  expect(host.sessionReads).toBe(0);
+
+  host.queueItems = [{ entryId: "new-item", text: "Queued on a second device", queue: "followUp", status: "queued" }];
+  for (let index = 0; index < 4; index++) {
+    socketFrame(socket, { type: "sessions_changed" });
+    socketFrame(socket, { type: "queue_changed" });
+  }
+  socketFrame(socket, liveMessage("Live after notification"), 11);
+  await expect(rows(page)).toHaveText([`History ${A}`, "Live after notification"]);
+  await page.clock.runFor(50);
+  const refreshed = { list: initial.list + 1, queue: initial.queue + 1 };
+  await expect.poll(reads).toEqual(refreshed);
+  const queued = page.locator(".composer-queue-item").filter({ hasText: "Queued on a second device" });
+  await expect(queued).toBeVisible();
+  await page.clock.runFor(20_000);
+  expect(reads()).toEqual(refreshed);
+
+  await socket.close({ code: 1011 });
+  await received(host, A, "events");
+  const sse = host.calls.find((call) => call.kind === "events")!;
+  expect(Object.fromEntries(sse.url.searchParams)).toEqual({
+    after: "11",
+    eventEpoch: epoch,
+    push: "1",
+  });
+  host.queueItems = [];
+  host.emit(A, [
+    { seq: 12, event: liveMessage("Replayed over SSE") },
+    { seq: 12, event: { type: "queue_changed" } },
+  ]);
+  await expect(rows(page)).toHaveText([`History ${A}`, "Live after notification", "Replayed over SSE"]);
+  await page.clock.runFor(50);
+  await expect(queued).toHaveCount(0);
+  await expect.poll(reads).toEqual({ ...refreshed, queue: refreshed.queue + 1 });
+});
+
+test("session list keeps receiving push after the selected host closes", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.sessionPush = true;
+  const now = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now);
+  const selected = deferred<WebSocketRoute>();
+  const inventory = deferred<WebSocketRoute>();
+  await page.routeWebSocket(socketPattern, (socket) => selected.release(socket));
+  await page.routeWebSocket(/\/api\/v1\/live\/socket\?/, (socket) => inventory.release(socket));
+  await start(page, host);
+  const socket = await selected.promise;
+  await hydrated(page, host);
+  await expect(rows(page)).toHaveText([`History ${A}`]);
+  socketFrame(socket, { type: "host_closed" }, 11);
+  const live = await inventory.promise;
+  expect(new URL(live.url()).search).toBe("?push=1");
+  const before = host.listReads;
+  socketFrame(live, { type: "sessions_changed" });
+  await expect.poll(async () => {
+    await page.clock.runFor(50);
+    return host.listReads;
+  }).toBe(before + 1);
+  await page.clock.runFor(10_000);
+  expect(host.listReads).toBe(before + 1);
+  expect(host.count(A, "get_queue")).toBe(0);
+  await expect(rows(page)).toHaveText([`History ${A}`]);
+});
+
+test("a failed list or queue read retries without another push", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.sessionPush = true;
+  host.snapshots[A] = snapshot(A, { status: "running", eventEpoch: epoch });
+  const now = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now);
+  const connected = deferred<WebSocketRoute>();
+  await page.routeWebSocket(socketPattern, (socket) => connected.release(socket));
+  await start(page, host);
+  const socket = await connected.promise;
+  await hydrated(page, host);
+
+  host.queueItems = [
+    { entryId: "queued-item", text: "Will be delivered", queue: "followUp", status: "queued" },
+  ];
+  socketFrame(socket, { type: "queue_changed" });
+  await expect.poll(async () => {
+    await page.clock.runFor(50);
+    return host.count(A, "get_queue");
+  }).toBe(1);
+  const item = page.locator(".composer-queue-item").filter({ hasText: "Will be delivered" });
+  await expect(item).toBeVisible();
+  host.queueItems = [];
+
+  let listAttempts = 0;
+  const listBefore = host.listReads;
+  await page.route((url) => url.pathname === "/api/v1/sessions", (route) => {
+    listAttempts++;
+    if (listAttempts === 1)
+      return route.fulfill({ status: 503, json: { error: "temporary list failure" } });
+    return route.fallback();
+  });
+  const queueFailure = host.hold(A, "get_queue", 2, {
+    status: 503,
+    json: { error: "temporary queue failure" },
+  });
+  socketFrame(socket, { type: "sessions_changed" });
+  socketFrame(socket, { type: "queue_changed" });
+  await expect.poll(async () => {
+    await page.clock.runFor(50);
+    return host.count(A, "get_queue");
+  }).toBe(2);
+  queueFailure.release();
+  await queueFailure.finished.promise;
+
+  await expect.poll(async () => {
+    await page.clock.runFor(250);
+    return { list: host.listReads, queue: host.count(A, "get_queue") };
+  }).toEqual({ list: listBefore + 1, queue: 3 });
+  await expect(item).toHaveCount(0);
+  await page.clock.runFor(20_000);
+  expect(listAttempts).toBe(2);
+  expect(host.count(A, "get_queue")).toBe(3);
+
+  const failedReads = [4, 5, 6].map((ordinal) => {
+    const failed = host.hold(A, "get_queue", ordinal, {
+      status: 503,
+      json: { error: "queue temporarily unavailable" },
+    });
+    failed.release();
+    return failed.finished.promise;
+  });
+  // Let the browser clock advance while each mocked HTTP response settles.
+  // The retry delay starts when the client handles the response.
+  await page.clock.resume();
+  socketFrame(socket, { type: "queue_changed" });
+  await expect.poll(() => host.count(A, "get_queue"), { timeout: 10_000 }).toBe(6);
+  await Promise.all(failedReads);
+  await page.clock.runFor(20_000);
+  expect(host.count(A, "get_queue")).toBe(6);
+});
+
+test("a revoked inventory stream returns to the login screen", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.sessionPush = true;
+  const selected = deferred<WebSocketRoute>();
+  const inventory = deferred<WebSocketRoute>();
+  let revoked = false;
+  let authReads = 0;
+  await page.routeWebSocket(socketPattern, (socket) => selected.release(socket));
+  await page.routeWebSocket(/\/api\/v1\/live\/socket\?/, (socket) => inventory.release(socket));
+  await page.route("**/api/v1/auth", (route) => {
+    authReads++;
+    return route.fulfill({ json: { required: true, authenticated: !revoked } });
+  });
+  await page.route(/\/api\/v1\/live\/events\?/, (route) =>
+    route.fulfill({ status: 401, json: { error: "revoked" } }),
+  );
+  await start(page, host);
+  await hydrated(page, host);
+  socketFrame(await selected.promise, { type: "host_closed" }, 11);
+  const live = await inventory.promise;
+  const before = authReads;
+  revoked = true;
+  await live.close({ code: 4001 });
+
+  await expect(page.locator(".login-screen")).toBeVisible();
+  expect(authReads).toBe(before + 1);
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("session WebSocket falls back to SSE at the accepted cursor without duplicate rows", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.snapshots[A] = snapshot(A, { eventEpoch: epoch });
+  const connected = deferred<WebSocketRoute>();
+  await page.routeWebSocket(socketPattern, (socket) => connected.release(socket));
+  await start(page, host);
+  const socket = await connected.promise;
+  const url = new URL(socket.url());
+  expect(url.origin).toBe(new URL(page.url()).origin.replace(/^http/, "ws"));
+  expect(url.pathname).toBe(`/api/v1/sessions/${A}/socket`);
+  expect(Object.fromEntries(url.searchParams)).toEqual({ after: "10", eventEpoch: epoch });
+  expect(host.count(A, "events")).toBe(0);
+
+  socketFrame(socket, { type: "ready" });
+  socketFrame(socket, liveMessage("Delivered over WebSocket"), 11);
+  socketFrame(socket, liveMessage("Duplicate WebSocket frame"), 11);
+  await expect(rows(page)).toHaveText([`History ${A}`, "Delivered over WebSocket"]);
+  await socket.close({ code: 1011 });
+
+  await received(host, A, "events");
+  const sse = host.calls.find((call) => call.kind === "events")!;
+  expect(Object.fromEntries(sse.url.searchParams)).toEqual({ after: "11", eventEpoch: epoch });
+  host.emit(A, [
+    { seq: 11, event: liveMessage("Duplicate SSE replay") },
+    { seq: 12, event: liveMessage("Delivered over SSE") },
+  ]);
+  await expect(rows(page)).toHaveText([
+    `History ${A}`,
+    "Delivered over WebSocket",
+    "Delivered over SSE",
+  ]);
+  expect(host.count(A, "open")).toBe(1);
+  expect(host.count(A, "snapshot")).toBe(1);
+});
+
+test("session WebSocket parks while hidden and resumes with replay, resync and navigation cleanup", async ({
+  page,
+  host,
+}) => {
+  host.sessionWebSocket = true;
+  host.snapshots[A] = snapshot(A, { eventEpoch: epoch });
+  const now = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  });
+  const visibility = (hidden: boolean) => page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  const sockets: Array<{ socket: WebSocketRoute; closed: boolean }> = [];
+  await page.routeWebSocket(socketPattern, (socket) => {
+    const connection = { socket, closed: false };
+    sockets.push(connection);
+    socket.onClose(() => { connection.closed = true; });
+  });
+  await start(page, host);
+  await expect.poll(() => sockets.length).toBe(1);
+  socketFrame(sockets[0].socket, liveMessage("Before parking"), 11);
+  await expect(rows(page)).toHaveText([`History ${A}`, "Before parking"]);
+
+  await visibility(true);
+  await page.clock.runFor(29_999);
+  expect(sockets[0].closed).toBe(false);
+  await page.clock.runFor(1);
+  await expect.poll(() => sockets[0].closed).toBe(true);
+  expect(sockets).toHaveLength(1);
+  expect(host.count(A, "events")).toBe(0);
+
+  await visibility(false);
+  await expect.poll(() => sockets.length).toBe(2);
+  const resumed = new URL(sockets[1].socket.url());
+  expect(Object.fromEntries(resumed.searchParams)).toEqual({ after: "11", eventEpoch: epoch });
+  socketFrame(sockets[1].socket, liveMessage("Duplicate after parking"), 11);
+  socketFrame(sockets[1].socket, liveMessage("Replayed after parking"), 12);
+  await expect(rows(page)).toHaveText([`History ${A}`, "Before parking", "Replayed after parking"]);
+
+  const nextEpoch = "96e440b9-fc0a-4edd-86dc-1160b427a4f1";
+  host.snapshots[A] = snapshot(A, { lastSeq: 3, eventEpoch: nextEpoch });
+  socketFrame(sockets[1].socket, { type: "resync_required" });
+  await expect.poll(() => sockets[1].closed).toBe(true);
+  await expect.poll(() => sockets.length).toBe(3);
+  const resynced = new URL(sockets[2].socket.url());
+  expect(Object.fromEntries(resynced.searchParams)).toEqual({ after: "3", eventEpoch: nextEpoch });
+  await expect(rows(page)).toHaveText([`History ${A}`]);
+
+  await select(page, B);
+  await expect.poll(() => sockets[2].closed).toBe(true);
+  await expect.poll(() => sockets.length).toBe(4);
+  expect(new URL(sockets[3].socket.url()).pathname).toBe(`/api/v1/sessions/${B}/socket`);
+  socketFrame(sockets[3].socket, { type: "resync_required", terminal: true });
+  await expect.poll(() => sockets[3].closed).toBe(true);
+  await expect(rows(page)).toHaveText([`History ${B}`]);
+  expect(host.count(A, "events")).toBe(0);
+  expect(host.count(B, "events")).toBe(0);
+  expect(host.count(B, "open")).toBe(1);
+});
+
+test("a running session keeps its composer labels across reload and SSE resync", async ({
+  page,
+  host,
+}) => {
+  host.snapshots[A] = snapshot(A, { status: "running" });
+  await start(page, host);
+  await hydrated(page, host);
+  const thinking = page.getByRole("button", { name: "Choose thinking level" });
+  await expect(thinking).toBeEnabled();
+  await expect(thinking).toHaveText("high");
+
+  const metadata = host.hold(A, "get_state", 2);
+  host.states[A] = state(A, { modelId: "new-model", thinkingLevel: "off" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await metadata.arrived.promise;
+  await expect(abort(page)).toBeEnabled();
+  await expect(model(page)).toHaveText(`Catalog ${A}`);
+  await expect(thinking).toHaveText("high");
+  await expect(model(page)).toBeDisabled();
+  await expect(thinking).toBeDisabled();
+
+  metadata.release();
+  await received(host, A, catalogs[1], 2);
+  await expect(model(page)).toHaveText("new-model");
+  await expect(thinking).toHaveText("off");
+
+  const resyncMetadata = host.hold(A, "get_state", 3);
+  host.emit(A, [{ seq: 11, event: { type: "resync_required" } }], 2);
+  await resyncMetadata.arrived.promise;
+  await expect(abort(page)).toBeEnabled();
+  await expect(model(page)).toHaveText("new-model");
+  await expect(thinking).toHaveText("off");
+  resyncMetadata.release();
+  await received(host, A, catalogs[1], 3);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  const otherMetadata = host.hold(B, "get_state");
+  await select(page, B);
+  await otherMetadata.arrived.promise;
+  await expect(model(page)).toHaveText("Model");
+  await expect(thinking).toHaveText("Thinking level");
+  otherMetadata.release();
+  await hydrated(page, host, B);
+});
+
+test("live SSE dialog survives late idle metadata", async ({ page, host }) => {
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await received(host, A, "events");
+  host.emit(A, [{ seq: 11, event: question }]);
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Keep the live question?" }),
+  ).toBeVisible();
+  metadata.release();
+  await received(host, A, catalogs[1]);
+  await rendered(page);
+  await expect(
+    dialog.getByRole("heading", { name: "Keep the live question?" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Yes", exact: true }),
+  ).toBeEnabled();
+});
+
+test("live settlement is not resurrected by stale hydration or replaced with stale runtime metadata", async ({
+  page,
+  host,
+}) => {
+  host.snapshots[A] = snapshot(A, { status: "running" });
+  host.states[A] = state(A, { modelId: "settled-model" });
+  const metadata = host.hold(
+    A,
+    "get_state",
+    1,
+    stateReply(A, {
+      modelId: "obsolete-model",
+      activeOperation: { runId: "obsolete-run" },
+    }),
+  );
+  await start(page, host);
+  await expect(abort(page)).toBeEnabled();
+  await received(host, A, "events");
+  host.snapshots[A] = snapshot(A, { lastSeq: 11 });
+  host.emit(A, [
+    {
+      seq: 11,
+      event: {
+        type: "agent_settled",
+        runId: "obsolete-run",
+        outcome: "completed",
+        summary: "Live settlement won",
+      },
+    },
+  ]);
+  await expect(
+    page.getByText("Live settlement won", { exact: true }),
+  ).toBeVisible();
+  await expect(abort(page)).toHaveCount(0);
+  // The settlement refresh is a newer source than the still-held initial read.
+  await received(host, A, "get_state", 2);
+  await expect(model(page)).toContainText("settled-model");
+  metadata.release();
+  await received(host, A, catalogs[1]);
+  await composer(page).fill("Do not submit");
+  await expect(send(page)).toBeEnabled();
+  await expect(abort(page)).toHaveCount(0);
+  await expect(model(page)).toContainText("settled-model");
+});
+
+test("live and polled settlement updates create one notification without a run ID", async ({
+  page,
+  host,
+}) => {
+  await start(page, host);
+  await received(host, A, "events");
+  host.sessionSettlements[A] = { outcome: "completed" };
+  host.sessionLastSeq[A] = 11;
+  host.emit(A, [
+    { seq: 11, event: { type: "agent_settled", outcome: "completed" } },
+  ]);
+
+  const notification = page.getByRole("button", {
+    name: "Session completed: Loading Alpha",
+    exact: true,
+  });
+  await expect(notification).toHaveCount(1);
+});
+
+test("skipped settlements stay quiet during live updates and later polling", async ({
+  page,
+  host,
+}) => {
+  await page.clock.install();
+  await start(page, host);
+  await hydrated(page, host);
+  await received(host, A, "events");
+  const skipped = {
+    type: "agent_settled",
+    outcome: "skipped",
+    pendingResume: false,
+  };
+  host.sessionSettlements[A] = skipped;
+  host.sessionLastSeq[A] = 11;
+  host.emit(A, [{ seq: 11, event: skipped }]);
+  await received(host, A, "snapshot", 2);
+
+  const notification = page.getByRole("button", {
+    name: "Session completed: Loading Alpha",
+    exact: true,
+  });
+  await expect(notification).toHaveCount(0);
+
+  // Later events advance the session cursor even though the settlement is unchanged.
+  for (const seq of [12, 13]) {
+    host.sessionLastSeq[A] = seq;
+    host.sessionSettlements[B] = { outcome: "completed", runId: `beta-${seq}` };
+    await page.clock.fastForward(5_000);
+    const completed = page.getByRole("button", {
+      name: "Session completed: Loading Beta",
+      exact: true,
+    });
+    await expect(completed).toBeVisible();
+    await expect(notification).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Dismiss notification", exact: true })
+      .click();
+    await expect(completed).toHaveCount(0);
+  }
+});
+
+test("settled sessions create clickable dismissible notifications", async ({
+  page,
+  host,
+}) => {
+  await start(page, host);
+  await received(host, A, "events");
+  host.emit(A, [
+    {
+      seq: 11,
+      event: {
+        type: "agent_settled",
+        runId: "notification-run-1",
+        outcome: "completed",
+      },
+    },
+    {
+      seq: 12,
+      event: {
+        type: "agent_settled",
+        runId: "notification-run-2",
+        outcome: "failed",
+        error: "Provider unavailable",
+      },
+    },
+  ]);
+  const completedNotification = page.getByRole("button", {
+    name: "Session completed: Loading Alpha",
+    exact: true,
+  });
+  const failedNotification = page.getByRole("button", {
+    name: "Session failed: Loading Alpha",
+    exact: true,
+  });
+  await expect(completedNotification).toHaveCount(1);
+  await expect(failedNotification).toHaveCount(1);
+  await expect(page.locator(".session-notification--error")).toContainText(
+    "Provider unavailable",
+  );
+  await expect(page.locator(".session-notification--success")).toHaveCount(1);
+  await expect(page.locator(".session-notification--error")).toHaveCount(1);
+  await select(page, B);
+  await completedNotification.click();
+  await expect(page).toHaveURL(/session=loading-a/);
+  await expect(completedNotification).toHaveCount(0);
+
+  await expect(failedNotification).toBeVisible();
+  await page
+    .getByRole("button", { name: "Dismiss notification", exact: true })
+    .click();
+  await expect(failedNotification).toHaveCount(0);
+});
+
+test("settlement notifications auto-dismiss after their timeout", async ({
+  page,
+  host,
+}) => {
+  await page.clock.install();
+  await start(page, host);
+  await received(host, A, "events");
+  host.emit(A, [
+    {
+      seq: 11,
+      event: {
+        type: "agent_settled",
+        runId: "notification-auto-dismiss-run",
+        outcome: "completed",
+      },
+    },
+  ]);
+  const notification = page.getByRole("button", {
+    name: "Session completed: Loading Alpha",
+    exact: true,
+  });
+  await expect(notification).toBeVisible();
+  await page.clock.fastForward(6_001);
+  await expect(notification).toHaveCount(0);
+});
+
+test("failed notifications offer direct continue", async ({ page, host }) => {
+  await start(page, host);
+  await hydrated(page, host);
+  await received(host, A, "events");
+  host.sessionSettlements[A] = {
+    outcome: "failed",
+    runId: "notification-failed-run",
+  };
+  host.sessionLastSeq[A] = 11;
+  host.emit(A, [
+    {
+      seq: 11,
+      event: {
+        type: "agent_settled",
+        runId: "notification-failed-run",
+        outcome: "failed",
+        error: "Provider unavailable",
+      },
+    },
+  ]);
+
+  const notification = page.locator(".session-notification--error");
+  await expect(notification).toBeVisible();
+  const continueAction = notification.getByRole("button", {
+    name: "Continue",
+    exact: true,
+  });
+  await expect(continueAction).toBeVisible();
+  await continueAction.click();
+  await expect.poll(() => host.count(A, "prompt")).toBe(1);
+});
+
+test("live host_closed cannot be reopened by stale active-operation hydration", async ({
+  page,
+  host,
+}) => {
+  const metadata = host.hold(
+    A,
+    "get_state",
+    1,
+    stateReply(A, { activeOperation: { runId: "dead-run" } }),
+  );
+  await start(page, host);
+  await received(host, A, "events");
+  host.emit(A, [{ seq: 11, event: { type: "host_closed" } }]);
+  await expect(page.locator(".connection")).toHaveText("closed");
+  metadata.release();
+  await metadata.finished.promise;
+  await rendered(page);
+  await expect(page.locator(".connection")).toHaveText("closed");
+  await expect(abort(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+});
+
+test("legacy status-less snapshot paints but state seeds status before replay and SSE", async ({
+  page,
+  host,
+}) => {
+  const legacy = snapshot(A, {
+    events: [
+      {
+        seq: 11,
+        event: { type: "operation_accepted", runId: "legacy-replay" },
+      },
+    ],
+    lastSeq: 11,
+  });
+  delete legacy.status;
+  host.snapshots[A] = legacy;
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await received(host, A, "get_state");
+  await composer(page).fill("Disabled while status is unknown");
+  await expect(send(page)).toBeDisabled();
+  await composer(page).press("Enter");
+  await expect(composer(page)).toHaveValue("Disabled while status is unknown");
+  expect(host.count(A, "events")).toBe(0);
+  await expect(abort(page)).toHaveCount(0);
+  metadata.release();
+  // A draft is present, so the running composer offers Send, not Stop.
+  await expect(send(page)).toBeEnabled();
+  await expect(abort(page)).toHaveCount(0);
+  await received(host, A, "events");
+  expect(
+    host.calls
+      .find((call) => call.kind === "events")!
+      .url.searchParams.get("after"),
+  ).toBe("11");
+  await hydrated(page, host);
+  await expect(send(page)).toBeEnabled();
+});
+
+test("without get_messages capability initialization waits for state and never requests a snapshot", async ({
+  page,
+  host,
+}) => {
+  host.commands = host.commands.filter((kind) => kind !== "get_messages");
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await received(host, A, "get_state");
+  await composer(page).fill("Local draft");
+  await expect(send(page)).toBeDisabled();
+  expect(host.count(A, "snapshot")).toBe(0);
+  expect(host.count(A, "events")).toBe(0);
+  metadata.release();
+  await received(host, A, "events");
+  await expect(send(page)).toBeEnabled();
+  expect(
+    host.calls
+      .find((call) => call.kind === "events")!
+      .url.searchParams.get("after"),
+  ).toBe("0");
+  expect(host.count(A, "snapshot")).toBe(0);
+});
+
+test("auxiliary state failure keeps known rows and live SSE with an error banner", async ({
+  page,
+  host,
+}) => {
+  const metadata = host.hold(A, "get_state", 1, {
+    status: 503,
+    json: { error: "Auxiliary metadata unavailable" },
+  });
+  await start(page, host);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await received(host, A, "events");
+  metadata.release();
+  await expect(page.locator(".error-banner")).toContainText(
+    "Auxiliary metadata unavailable",
+  );
+  host.emit(A, [
+    {
+      seq: 11,
+      event: { type: "operation_accepted", runId: "still-connected" },
+    },
+  ]);
+  await expect(abort(page)).toBeEnabled();
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  expect(host.count(A, "open")).toBe(1);
+  expect(host.count(A, "snapshot")).toBe(1);
+});
+
+test("auxiliary state 401 clears access even after known snapshot first paint", async ({
+  page,
+  host,
+}) => {
+  const metadata = host.hold(A, "get_state", 1, {
+    status: 401,
+    json: { error: "Expired fixture access" },
+  });
+  await start(page, host);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await received(host, A, "events");
+  metadata.release();
+  await expect(
+    page.getByLabel("Workspace password", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".workspace")).toHaveCount(0);
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual(
+    [],
+  );
+});
+
+test("snapshot failure uses normal retry with no premature state or SSE", async ({
+  page,
+  host,
+}) => {
+  // Any automatic recovery attempt fails too. Clear the fault only on the
+  // explicit user retry, without coupling the test to an internal retry count.
+  host.snapshotFailure = {
+    status: 503,
+    json: { error: "Snapshot temporarily unavailable" },
+  };
+  await start(page, host);
+  await expect(
+    page.getByRole("button", { name: "Retry connection", exact: true }),
+  ).toBeVisible();
+  expect(host.count(A, "events")).toBe(0);
+  expect(host.count(A, "get_state")).toBe(0);
+  await composer(page).fill("Never send while disconnected");
+  await expect(send(page)).toBeDisabled();
+  host.snapshotFailure = undefined;
+  await page
+    .getByRole("button", { name: "Retry connection", exact: true })
+    .click();
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await received(host, A, "events");
+  await expect(
+    page.getByRole("button", { name: "Retry connection", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("navigation aborts a held snapshot and cannot reopen the abandoned session", async ({
+  page,
+  host,
+}) => {
+  const old = host.hold(A, "snapshot", 1, {
+    status: 409,
+    json: { error: "Old host is offline" },
+  });
+  await start(page, host);
+  await received(host, A, "snapshot");
+  const abandoned = host.calls.find(
+    (call) => call.id === A && call.kind === "snapshot",
+  )!.request;
+  await select(page, B);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await hydrated(page, host, B);
+  await expect
+    .poll(() => abandoned.failure()?.errorText ?? "")
+    .toMatch(/abort|cancel/i);
+  old.release();
+  await old.finished.promise;
+  await rendered(page);
+  expect(host.count(A, "open")).toBe(1);
+  expect(host.count(A, "get_state")).toBe(0);
+  expect(host.count(A, "events")).toBe(0);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await expect(page.locator(".error-banner")).toHaveCount(0);
+});
+
+test("A to B to A isolates stale state by navigation revision, not just session id", async ({
+  page,
+  host,
+}) => {
+  const oldA = host.hold(
+    A,
+    "get_state",
+    1,
+    stateReply(A, {
+      modelId: "obsolete-alpha",
+      activeOperation: { runId: "old-alpha" },
+    }),
+  );
+  const oldB = host.hold(
+    B,
+    "get_state",
+    1,
+    stateReply(B, {
+      modelId: "obsolete-beta",
+      activeOperation: { runId: "old-beta" },
+    }),
+  );
+  await start(page, host);
+  await received(host, A, "get_state");
+  await select(page, B);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await received(host, B, "get_state");
+  await received(host, B, "events");
+  await select(page, A);
+  await received(host, A, "get_state", 2);
+  await hydrated(page, host);
+  oldA.release();
+  oldB.release();
+  await Promise.all([oldA.finished.promise, oldB.finished.promise]);
+  await rendered(page);
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await expect(model(page)).toContainText(`Catalog ${A}`);
+  await expect(abort(page)).toHaveCount(0);
+  await expect(page.locator(".error-banner")).toHaveCount(0);
+  expect(host.count(B, "events")).toBe(1);
+  expect(
+    host
+      .kinds(B)
+      .filter((kind) => catalogs.includes(kind) || diagnostics.includes(kind)),
+  ).toEqual([]);
+});
+
+test("navigation aborts a diagnostic request and stops the abandoned serialized chain", async ({
+  page,
+  host,
+}) => {
+  const queue = host.hold(A, "get_queue", 1, {
+    json: {
+      type: "response",
+      command: "get_queue",
+      success: true,
+      data: {
+        items: [
+          {
+            entryId: "old-queue",
+            queue: "followUp",
+            status: "queued",
+            text: "Stale Alpha queue",
+          },
+        ],
+        count: 1,
+      },
+    },
+  });
+  await start(page, host);
+  await received(host, A, "get_queue");
+  const oldRequest = host.calls.find(
+    (call) => call.id === A && call.kind === "get_queue",
+  )!.request;
+  await select(page, B);
+  await hydrated(page, host, B);
+  await expect
+    .poll(() => oldRequest.failure()?.errorText ?? "")
+    .toMatch(/abort|cancel/i);
+  queue.release();
+  await queue.finished.promise;
+  await received(host, B, "get_auth_status");
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual([
+    "get_queue",
+  ]);
+  await expect(
+    page.getByText("Stale Alpha queue", { exact: true }),
+  ).toHaveCount(0);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+});
+
+test("reselecting the current session preserves expansion and draft without any session API reload", async ({
+  page,
+  host,
+}) => {
+  host.snapshots[A] = snapshot(A, {
+    messages: [
+      {
+        role: "user",
+        entryId: "expand-question",
+        content: "Expansion survives reselection",
+      },
+      {
+        role: "assistant",
+        entryId: "expand-thought",
+        content: [{ type: "thinking", thinking: "Private fixture reasoning" }],
+      },
+    ],
+  });
+  await start(page, host);
+  await hydrated(page, host);
+  await received(host, A, "get_auth_status");
+  await page.locator(".thinking-row summary").click();
+  await expect(page.locator(".thinking-row")).toHaveAttribute("open", "");
+  await composer(page).fill("Keep this unsent draft");
+  const before = host.kinds(A);
+  await select(page, A);
+  await rendered(page);
+  await expect(composer(page)).toHaveValue("Keep this unsent draft");
+  await expect(page.locator(".thinking-row")).toHaveAttribute("open", "");
+  await expect(send(page)).toBeEnabled();
+  expect(host.kinds(A)).toEqual(before);
+  await expect(rows(page)).toHaveText("Expansion survives reselection");
+});
+
+test("an old settlement tick does not create a second initial get_state when switching sessions", async ({
+  page,
+  host,
+}) => {
+  await start(page, host);
+  await hydrated(page, host);
+  await received(host, A, "events");
+  host.snapshots[A] = snapshot(A, { lastSeq: 11 });
+  host.emit(A, [
+    {
+      seq: 11,
+      event: {
+        type: "agent_settled",
+        runId: "prior-settlement",
+        outcome: "completed",
+        summary: "Prior settlement observed",
+      },
+    },
+  ]);
+  await expect(
+    page.getByText("Prior settlement observed", { exact: true }),
+  ).toBeVisible();
+  const next = host.hold(B, "get_state");
+  await select(page, B);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await received(host, B, "get_state");
+  await rendered(page);
+  expect(host.count(B, "get_state")).toBe(1);
+  next.release();
+  await hydrated(page, host, B);
+  await received(host, B, "get_auth_status");
+  expect(host.count(B, "get_state")).toBe(1);
+  expect(
+    host
+      .kinds(B)
+      .filter((kind) => ["open", "snapshot", "events"].includes(kind)),
+  ).toEqual(["open", "snapshot", "events"]);
+});
+
+test("390px mobile paints a known snapshot before metadata and keeps unknown initialization unsendable", async ({
+  page,
+  host,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const history = host.hold(A, "snapshot");
+  const metadata = host.hold(A, "get_state");
+  await start(page, host);
+  await received(host, A, "snapshot");
+  await composer(page).fill("Mobile draft only");
+  await expect(send(page)).toBeDisabled();
+  history.release();
+  await expect(rows(page)).toHaveText(`History ${A}`);
+  await expect(send(page)).toBeEnabled();
+  await received(host, A, "events");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  metadata.release();
+  await hydrated(page, host);
+  await expect(composer(page)).toHaveValue("Mobile draft only");
+  await expect(send(page)).toBeEnabled();
+});
+
+test("a current diagnostic 401 logs out and stops the remaining serialized reads", async ({
+  page,
+  host,
+}) => {
+  const queue = host.hold(A, "get_queue", 1, {
+    status: 401,
+    json: { error: "Access expired" },
+  });
+  await start(page, host);
+  await received(host, A, "get_queue");
+  queue.release();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to rpi" }),
+  ).toBeVisible();
+  expect(host.kinds(A).filter((kind) => diagnostics.includes(kind))).toEqual([
+    "get_queue",
+  ]);
+});
+
+test("an abandoned metadata 401 cannot sign out the newly selected session", async ({
+  page,
+  host,
+}) => {
+  const stale = host.hold(A, "get_state", 1, {
+    status: 401,
+    json: { error: "Obsolete access failure" },
+  });
+  await start(page, host);
+  await received(host, A, "get_state");
+  const failed = page.waitForEvent("requestfailed", {
+    predicate: (request) =>
+      request ===
+      host.calls.find((call) => call.id === A && call.kind === "get_state")
+        ?.request,
+  });
+  await select(page, B);
+  await failed;
+  stale.release();
+  await hydrated(page, host, B);
+  await expect(rows(page)).toHaveText(`History ${B}`);
+  await expect(page.locator(".workspace")).toBeVisible();
+  await expect(page.locator(".error-banner")).toHaveCount(0);
+  expect(host.count(A, "open")).toBe(1);
+});
+
+test("snapshot 401 does not attempt a redundant session reopen", async ({
+  page,
+  host,
+}) => {
+  host.snapshotFailure = {
+    status: 401,
+    json: { error: "Snapshot access expired" },
+  };
+  await start(page, host);
+  await expect(
+    page.getByRole("heading", { name: "Sign in to rpi" }),
+  ).toBeVisible();
+  expect(host.count(A, "open")).toBe(1);
+  expect(host.count(A, "get_state")).toBe(0);
+  expect(host.count(A, "events")).toBe(0);
+});

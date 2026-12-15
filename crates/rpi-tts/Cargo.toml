@@ -1,0 +1,25 @@
+[package]
+name = "rpi-tts"
+version = "0.1.19"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Sterne Lee <sternelee@gmail.com>"]
+description = "API-key-free Microsoft Edge TTS client"
+
+[lib]
+name = "rpi_tts"
+
+[features]
+default = []
+musl-api = ["native-tls/vendored"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls-vendored"] }
+native-tls = { version = "0.2", features = ["vendored"] }
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+
+[lints.rust]
+unsafe_code = "forbid"
