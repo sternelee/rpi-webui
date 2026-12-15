@@ -305,9 +305,12 @@ html[lang^="zh"] .workspace .message.user .plain-message {
   background: color-mix(in srgb, var(--soft) 70%, var(--bg));
   box-shadow: var(--surface-shadow);
 }
+/* Pair the -20px flow pull-up with a 21px visual offset so the hover bar sits
+   in the row's 20px bottom padding just below the bubble (1px optical nudge)
+   instead of covering its last line of text. */
 .workspace .message-actions {
   position: relative;
-  top: auto;
+  top: 21px;
   height: 20px;
   min-height: 20px;
   margin-top: -20px;
