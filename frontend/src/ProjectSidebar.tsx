@@ -1283,6 +1283,17 @@ export function ProjectSidebar({
               )}
             </span>
           )}
+          {recent &&
+            (() => {
+              const projectName =
+                projects.find((project) => project.id === session.projectId)
+                  ?.name ?? (projects.length === 1 ? projects[0]?.name : "");
+              return projectName ? (
+                <span className="recent-project-tag" title={projectName}>
+                  {projectName}
+                </span>
+              ) : null;
+            })()}
           <time
             dateTime={new Date(
               (recent ? session.lastTurnEndedAt : null) ?? session.updatedAt,

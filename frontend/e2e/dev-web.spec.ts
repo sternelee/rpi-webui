@@ -557,52 +557,124 @@ async function mockHost(
   });
 }
 
-test("extension tool messages show native targets, structured results and saved details", async ({ page }) => {
+test("extension tool messages show native targets, structured results and saved details", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixtures = [
-    { name: "functions.codegraph_callers", args: { symbol: "loadSession", file: "src/App.tsx" }, target: "loadSession · src/App.tsx", icon: "search-code" },
-    { name: "office_excel_read_range", args: { range: "A1:B6" }, target: "A1:B6", icon: "file-spreadsheet" },
-    { name: "mcp__example__inventory", args: { query: "assets" }, target: "assets", icon: "plug" },
-    { name: "workflow", args: { action: "get", id: "release-review" }, target: "get · release-review", icon: "workflow" },
-    { name: "third_party_probe", args: { name: "probe" }, target: "probe", icon: "wrench" },
+    {
+      name: "functions.codegraph_callers",
+      args: { symbol: "loadSession", file: "src/App.tsx" },
+      target: "loadSession · src/App.tsx",
+      icon: "search-code",
+    },
+    {
+      name: "office_excel_read_range",
+      args: { range: "A1:B6" },
+      target: "A1:B6",
+      icon: "file-spreadsheet",
+    },
+    {
+      name: "mcp__example__inventory",
+      args: { query: "assets" },
+      target: "assets",
+      icon: "plug",
+    },
+    {
+      name: "workflow",
+      args: { action: "get", id: "release-review" },
+      target: "get · release-review",
+      icon: "workflow",
+    },
+    {
+      name: "third_party_probe",
+      args: { name: "probe" },
+      target: "probe",
+      icon: "wrench",
+    },
   ];
-  await mockHost(page, { snapshotMessages: [
-    { role: "assistant", content: fixtures.map(({ name, args }, index) => ({ type: "toolCall", id: `extension-${index}`, name, arguments: args })) },
-    ...fixtures.map(({ name }, index) => ({
-      role: "toolResult", toolName: name, toolCallId: `extension-${index}`,
-      content: [{ type: "text", text: index ? '{"status":"ready","count":2,"data":["first","second"]}' : "Found loadSession in src/App.tsx" }],
-      details: { cursor: "next-page" },
-    })),
-  ] });
+  await mockHost(page, {
+    snapshotMessages: [
+      {
+        role: "assistant",
+        content: fixtures.map(({ name, args }, index) => ({
+          type: "toolCall",
+          id: `extension-${index}`,
+          name,
+          arguments: args,
+        })),
+      },
+      ...fixtures.map(({ name }, index) => ({
+        role: "toolResult",
+        toolName: name,
+        toolCallId: `extension-${index}`,
+        content: [
+          {
+            type: "text",
+            text: index
+              ? '{"status":"ready","count":2,"data":["first","second"]}'
+              : "Found loadSession in src/App.tsx",
+          },
+        ],
+        details: { cursor: "next-page" },
+      })),
+    ],
+  });
   await page.goto(`/?session=${sessionId}`, { waitUntil: "domcontentloaded" });
   const cards = page.locator(".transcript-row > .tool-card");
-  await expect(cards.locator(".tool-action")).toHaveText(fixtures.map((item) => item.name));
-  await expect(cards.locator(".tool-target")).toHaveText(fixtures.map((item) => item.target));
+  await expect(cards.locator(".tool-action")).toHaveText(
+    fixtures.map((item) => item.name),
+  );
+  await expect(cards.locator(".tool-target")).toHaveText(
+    fixtures.map((item) => item.target),
+  );
   for (const [index, { icon }] of fixtures.entries()) {
-    await expect(cards.nth(index).locator(`summary .tool-status .lucide-${icon}`)).toHaveCount(1);
+    await expect(
+      cards.nth(index).locator(`summary .tool-status .lucide-${icon}`),
+    ).toHaveCount(1);
   }
   const office = cards.nth(1);
   await office.locator(":scope > summary").click();
-  await expect(office.locator(".structured-tool-facts dd")).toHaveText(["ready", "2"]);
+  await expect(office.locator(".structured-tool-facts dd")).toHaveText([
+    "ready",
+    "2",
+  ]);
   await office.getByText("Raw result", { exact: true }).click();
   await expect(office.locator(".tool-result-pre")).toContainText("second");
   await office.getByText("Result details", { exact: true }).click();
-  await expect(office.locator(".tool-arguments").filter({ hasText: "next-page" })).toBeVisible();
+  await expect(
+    office.locator(".tool-arguments").filter({ hasText: "next-page" }),
+  ).toBeVisible();
   const unknown = cards.last();
   await unknown.locator(":scope > summary").click();
   await expect(unknown.locator(".tool-result-pre")).toContainText("second");
 });
 
-test("grouped extension messages count categories and retain every call", async ({ page }) => {
-  const names = ["functions.codegraph_callers", "office_excel_read_range", "codegraph_search", "workflow"];
+test("grouped extension messages count categories and retain every call", async ({
+  page,
+}) => {
+  const names = [
+    "functions.codegraph_callers",
+    "office_excel_read_range",
+    "codegraph_search",
+    "workflow",
+  ];
   await mockHost(page, {
     toolMessageDisplay: "grouped",
     snapshotMessages: [
-      { role: "assistant", content: names.map((name, index) => ({
-        type: "toolCall", id: `entry-${index}`, name, arguments: {},
-      })) },
+      {
+        role: "assistant",
+        content: names.map((name, index) => ({
+          type: "toolCall",
+          id: `entry-${index}`,
+          name,
+          arguments: {},
+        })),
+      },
       ...names.map((toolName, index) => ({
-        role: "toolResult", toolName, toolCallId: `entry-${index}`,
+        role: "toolResult",
+        toolName,
+        toolCallId: `entry-${index}`,
         content: [{ type: "text", text: "ready" }],
       })),
     ],
@@ -613,7 +685,9 @@ test("grouped extension messages count categories and retain every call", async 
     "Diagnostics ×2 · Office ×1 · Workflow ×1",
   );
   await group.locator(":scope > summary").click();
-  await expect(group.locator(".grouped-tool-item .tool-action")).toHaveText(names);
+  await expect(group.locator(".grouped-tool-item .tool-action")).toHaveText(
+    names,
+  );
 });
 
 test("message search finds loaded conversation text", async ({ page }) => {
@@ -669,7 +743,9 @@ test("message search reveals the matching reason in a collapsed Goal wait group"
   await page.goto("/?session=session-1");
   const notice = page.locator(".goal-wait-notice");
   await expect(notice).toHaveJSProperty("open", false);
-  await page.getByRole("button", { name: "Search messages", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Search messages", exact: true })
+    .click();
   await page
     .getByRole("textbox", { name: "Search this conversation…", exact: true })
     .fill(reason.toLowerCase());
@@ -808,9 +884,7 @@ test("capabilities gate the history and queue inspector", async ({ page }) => {
       request.method() === "POST" &&
       request.postDataJSON()?.type === "cancel_queued",
   );
-  await items
-    .getByRole("button", { name: "Edit queued message" })
-    .click();
+  await items.getByRole("button", { name: "Edit queued message" }).click();
   await expect((await cancel).postDataJSON()).toMatchObject({
     entryId: "queue-2",
   });
@@ -943,9 +1017,7 @@ test("failed queue cancellation restores the removed message", async ({
   );
   await page.goto("/");
   const items = page.locator(".composer-queue-item");
-  await items
-    .getByRole("button", { name: "Cancel queued message" })
-    .click();
+  await items.getByRole("button", { name: "Cancel queued message" }).click();
   await expect.poll(() => cancelling).toBe(true);
   await expect(items).toHaveCount(0);
   release();
@@ -1154,7 +1226,6 @@ test("stopping a run keeps queued messages in the queue", async ({ page }) => {
     page.getByRole("button", { name: "Abort", exact: true }),
   ).toHaveCount(0);
 });
-
 
 test("Goal notices and automatic turns stay out of composer queue and queue history", async ({
   page,
@@ -3286,23 +3357,31 @@ test("an idle send that the host queues removes its temporary message", async ({
   const receipt = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(`**/api/v1/sessions/${sessionId}/commands`, async (route) => {
-    const body = route.request().postDataJSON();
-    if (body.type !== "prompt") return route.fallback();
-    await receipt;
-    return route.fulfill({
-      json: response({ accepted: true, disposition: "queued" }, "prompt"),
-    });
-  });
+  await page.route(
+    `**/api/v1/sessions/${sessionId}/commands`,
+    async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.type !== "prompt") return route.fallback();
+      await receipt;
+      return route.fulfill({
+        json: response({ accepted: true, disposition: "queued" }, "prompt"),
+      });
+    },
+  );
   try {
     await page.goto("/");
     const draft = page.locator(".composer textarea");
     await draft.fill("Queue while another tab starts a run");
-    const send = page.getByRole("button", { name: "Send message", exact: true });
+    const send = page.getByRole("button", {
+      name: "Send message",
+      exact: true,
+    });
     await expect(send).toBeEnabled();
     await send.click();
     const temporary = page.locator('[data-transcript-row^="local-"]');
-    await expect(temporary).toContainText("Queue while another tab starts a run");
+    await expect(temporary).toContainText(
+      "Queue while another tab starts a run",
+    );
     release();
     await expect(temporary).toHaveCount(0);
     await expect(draft).toHaveValue("");
@@ -4406,7 +4485,9 @@ test("a slow upload draws a progress ring around the attachment icon without mov
     };
   });
   let arrived!: () => void;
-  const requestStarted = new Promise<void>((resolve) => { arrived = resolve; });
+  const requestStarted = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -4422,7 +4503,9 @@ test("a slow upload draws a progress ring around the attachment icon without mov
   });
   await page.goto(`/?session=${sessionId}`, { waitUntil: "domcontentloaded" });
   const attach = page.getByRole("button", { name: "Attach files" });
-  const ring = page.locator(".composer-attachment-control > .composer-upload-ring");
+  const ring = page.locator(
+    ".composer-attachment-control > .composer-upload-ring",
+  );
   await expect(attach).toBeEnabled();
   await expect(ring).toHaveCount(0);
   const composer = page.locator(".composer");
@@ -4438,16 +4521,24 @@ test("a slow upload draws a progress ring around the attachment icon without mov
     await requestStarted;
     const reportProgress = (detail: number | null) =>
       page.evaluate((detail) => {
-        window.dispatchEvent(new CustomEvent("fixture-upload-progress", { detail }));
+        window.dispatchEvent(
+          new CustomEvent("fixture-upload-progress", { detail }),
+        );
       }, detail);
-    const progress = page.locator('.composer-attachment-control [role="progressbar"]');
+    const progress = page.locator(
+      '.composer-attachment-control [role="progressbar"]',
+    );
     await expect(attach.locator(".spin")).toBeVisible();
     await expect(progress).not.toHaveAttribute("aria-valuenow");
     await reportProgress(40);
     await expect(ring).toBeVisible();
     await expect(ring).toHaveAttribute("role", "progressbar");
     await expect(ring).toHaveAttribute("aria-valuenow", "40");
-    expect(await ring.evaluate((node) => getComputedStyle(node, "::before").backgroundImage)).toContain("40%");
+    expect(
+      await ring.evaluate(
+        (node) => getComputedStyle(node, "::before").backgroundImage,
+      ),
+    ).toContain("40%");
     await expect(attach.locator(".lucide-paperclip")).toBeVisible();
     await expect(attach).toBeDisabled();
     expect(await offset()).toBe(draftOffset);
@@ -4466,10 +4557,9 @@ test("a slow upload draws a progress ring around the attachment icon without mov
   await expect(ring).toHaveCount(0);
   await expect(attach).toBeEnabled();
   await expect(page.locator(".composer-attachment")).toContainText("big.bin");
-  await expect(page.locator(".composer-area > .composer-attachments")).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  await expect(
+    page.locator(".composer-area > .composer-attachments"),
+  ).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
 
 test("a file drag shows the drop target and a text drag never captures the composer", async ({
@@ -5560,9 +5650,7 @@ test("image viewer fits a mobile viewport and resets local zoom in Chinese", asy
   await page.mouse.wheel(0, -300);
   await expect
     .poll(() =>
-      image.evaluate(
-        (e: HTMLImageElement) => e.getBoundingClientRect().width,
-      ),
+      image.evaluate((e: HTMLImageElement) => e.getBoundingClientRect().width),
     )
     .toBeGreaterThan(fitted!.width);
   await expect(viewer.getByRole("button", { name: "复位" })).toBeVisible();
@@ -5570,12 +5658,16 @@ test("image viewer fits a mobile viewport and resets local zoom in Chinese", asy
   await page.mouse.down();
   await page.mouse.move(centerX + 40, centerY + 24, { steps: 4 });
   await page.mouse.up();
-  const moved = await image.evaluate((e: HTMLImageElement) => e.style.transform);
+  const moved = await image.evaluate(
+    (e: HTMLImageElement) => e.style.transform,
+  );
   expect(moved).not.toBe("");
   expect(await viewport.evaluate((e) => getComputedStyle(e).overflowX)).toBe(
     "hidden",
   );
-  expect(await page.evaluate(() => visualViewport.scale)).toBe(pageBefore.scale);
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(
+    pageBefore.scale,
+  );
   await viewer.getByRole("button", { name: "复位" }).click();
   await expect
     .poll(() => image.evaluate((e: HTMLImageElement) => e.style.transform))
@@ -5603,7 +5695,10 @@ test("image viewer reaches every overflowing edge without page zoom", async ({
     offsetY: visualViewport.offsetTop,
   }));
   await page.getByAltText("Markdown photo").click();
-  const viewer = page.getByRole("dialog", { name: "Image viewer", exact: true });
+  const viewer = page.getByRole("dialog", {
+    name: "Image viewer",
+    exact: true,
+  });
   await expect(viewer).toBeVisible();
   const image = viewer.locator("img");
   await expect
@@ -5667,32 +5762,33 @@ test("image viewer reaches every overflowing edge without page zoom", async ({
       );
       await page.mouse.up();
     }
-    const reached = await image.evaluate(
-      (element, edgeName) => {
-        const rect = element.getBoundingClientRect();
-        const viewportRect = element.parentElement!.getBoundingClientRect();
-        const checks: Record<string, boolean> = {
-          left: Math.abs(rect.left - viewportRect.left) <= 2,
-          right: Math.abs(rect.right - viewportRect.right) <= 2,
-          up: Math.abs(rect.top - viewportRect.top) <= 2,
-          down: Math.abs(rect.bottom - viewportRect.bottom) <= 2,
-        };
-        if (checks[edgeName]) return "ok";
-        return `${edgeName}: ${element.style.transform}|${rect.left}|${rect.right}|${rect.top}|${rect.bottom}|${viewportRect.left}|${viewportRect.right}|${viewportRect.top}|${viewportRect.bottom}`;
-      },
-      edge,
-    );
+    const reached = await image.evaluate((element, edgeName) => {
+      const rect = element.getBoundingClientRect();
+      const viewportRect = element.parentElement!.getBoundingClientRect();
+      const checks: Record<string, boolean> = {
+        left: Math.abs(rect.left - viewportRect.left) <= 2,
+        right: Math.abs(rect.right - viewportRect.right) <= 2,
+        up: Math.abs(rect.top - viewportRect.top) <= 2,
+        down: Math.abs(rect.bottom - viewportRect.bottom) <= 2,
+      };
+      if (checks[edgeName]) return "ok";
+      return `${edgeName}: ${element.style.transform}|${rect.left}|${rect.right}|${rect.top}|${rect.bottom}|${viewportRect.left}|${viewportRect.right}|${viewportRect.top}|${viewportRect.bottom}`;
+    }, edge);
     expect(reached, `${edge} edge: ${reached}`).toMatch(/^ok$/);
   }
 
-  expect(await page.evaluate(() => visualViewport.scale)).toBe(pageBefore.scale);
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(
+    pageBefore.scale,
+  );
   await viewer.getByRole("button", { name: "Reset" }).click();
   await expect
     .poll(() => image.evaluate((e) => e.style.transform))
     .toMatch(/^((?:translate(?:3d)?\(0px(?:, 0px){1,2}\) )?)scale\(1\)$/);
   await viewer.getByRole("button", { name: "Close dialog" }).click();
   await expect(viewer).toHaveCount(0);
-  expect(await page.evaluate(() => visualViewport.scale)).toBe(pageBefore.scale);
+  expect(await page.evaluate(() => visualViewport.scale)).toBe(
+    pageBefore.scale,
+  );
 });
 
 test("streamed markdown handles incomplete fences and stays formatted in dark mode", async ({
@@ -5977,12 +6073,14 @@ test("a short live transcript returns to the composer after closing a disclosure
           {
             role: "assistant",
             entryId: "short-live-tool",
-            content: [{
-              type: "toolCall",
-              id: "compact-call",
-              name: "bash",
-              arguments: { command: "echo short" },
-            }],
+            content: [
+              {
+                type: "toolCall",
+                id: "compact-call",
+                name: "bash",
+                arguments: { command: "echo short" },
+              },
+            ],
           },
           {
             role: "toolResult",
@@ -6042,23 +6140,27 @@ for (const stop of ["viewport fills", "cursor stalls", "page limit"]) {
     const requests: Array<{ beforeId: string; limit: number }> = [];
     await page.route(`**/api/v1/sessions/${sessionId}/commands`, (route) => {
       const body = route.request().postDataJSON();
-      if (body.type !== "get_messages" || !body.beforeId) return route.fallback();
+      if (body.type !== "get_messages" || !body.beforeId)
+        return route.fallback();
       requests.push({ beforeId: body.beforeId, limit: body.limit });
       const firstId =
         stop === "cursor stalls" ? body.beforeId : `older-${requests.length}`;
-      const messages = stop === "viewport fills"
-        ? Array.from({ length: 12 }, (_, index) => ({
-            role: "user",
-            entryId: `history-${index}`,
-            content: `Earlier message ${index}`,
-          }))
-        : [];
+      const messages =
+        stop === "viewport fills"
+          ? Array.from({ length: 12 }, (_, index) => ({
+              role: "user",
+              entryId: `history-${index}`,
+              content: `Earlier message ${index}`,
+            }))
+          : [];
       return route.fulfill({
         json: response({ firstId, messages, hasMore: true }, body.type),
       });
     });
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("Latest message", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Latest message", { exact: true }),
+    ).toBeVisible();
     const transcript = page.locator(".transcript");
     const earlier = page.getByRole("button", { name: "Load earlier messages" });
     if (stop === "viewport fills") {
@@ -6084,8 +6186,12 @@ for (const stop of ["viewport fills", "cursor stalls", "page limit"]) {
       await expect(earlier).toBeEnabled();
     }
     const cursors =
-      stop === "page limit" ? ["latest", "older-1", "older-2", "older-3"] : ["latest"];
-    expect(requests).toEqual(cursors.map((beforeId) => ({ beforeId, limit: 48 })));
+      stop === "page limit"
+        ? ["latest", "older-1", "older-2", "older-3"]
+        : ["latest"];
+    expect(requests).toEqual(
+      cursors.map((beforeId) => ({ beforeId, limit: 48 })),
+    );
   });
 }
 
@@ -6476,21 +6582,31 @@ test("narrow authenticated sidebar uses icons and all settings follow the chosen
     .click();
   const manager = page.locator(".provider-manager");
   await expect(manager).toBeVisible();
-  const provider = manager.getByRole("group", { name: "test-provider", exact: true });
+  const provider = manager.getByRole("group", {
+    name: "test-provider",
+    exact: true,
+  });
   await expect(provider).toContainText("Not locally ready");
   await provider
-    .getByRole("button", { name: "Connection settings: test-provider", exact: true })
+    .getByRole("button", {
+      name: "Connection settings: test-provider",
+      exact: true,
+    })
     .click();
   const modal = page.getByRole("dialog");
   await expect(modal).toBeVisible();
   await modal.getByLabel("API Key", { exact: true }).fill("test-only-key");
-  await modal.getByRole("button", { name: "Save API Key", exact: true }).click();
+  await modal
+    .getByRole("button", { name: "Save API Key", exact: true })
+    .click();
   // ProviderManager reports its own save notice; the restart requirement is
   // part of it because the mocked key save asks for a runtime restart.
   await expect(
     page.getByText("The node saved the API Key. Refresh providers"),
   ).toBeVisible();
-  await modal.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await modal
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
   await expect(modal).toHaveCount(0);
   const overflow = await manager.evaluate((element) => {
     const right = element.getBoundingClientRect().right;
@@ -8280,9 +8396,8 @@ test("provider changes clear secret drafts and an old save cannot clear a new dr
       return route.fulfill({
         json: response({ provider: body.provider, ready: true }, body.type),
       });
-      return route.fallback();
-    },
-  );
+    return route.fallback();
+  });
   await page.goto("/");
   await page
     .getByRole("button", { name: "New session", exact: false })
@@ -8303,7 +8418,8 @@ test("provider changes clear secret drafts and an old save cannot clear a new dr
     .click();
   const manager = page.locator(".provider-manager");
   await expect(manager).toBeVisible();
-  const card = (name: string) => manager.getByRole("group", { name, exact: true });
+  const card = (name: string) =>
+    manager.getByRole("group", { name, exact: true });
   await card("alpha")
     .getByRole("button", { name: "Connection settings: alpha", exact: true })
     .click();
@@ -8313,15 +8429,21 @@ test("provider changes clear secret drafts and an old save cannot clear a new dr
   // alpha's own draft survives the round trip. (The save flow itself is
   // covered by provider-management.spec.ts.)
   await modal.getByLabel("API Key", { exact: true }).fill("alpha-draft");
-  await modal.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await modal
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
   await expect(modal).toHaveCount(0);
   await card("beta")
     .getByRole("button", { name: "Connection settings: beta", exact: true })
     .click();
   const betaModal = page.getByRole("dialog", { name: "Connection settings" });
   await expect(betaModal).toBeVisible();
-  await expect(betaModal.getByLabel("API Key", { exact: true })).toHaveValue("");
-  await betaModal.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await expect(betaModal.getByLabel("API Key", { exact: true })).toHaveValue(
+    "",
+  );
+  await betaModal
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
   await expect(betaModal).toHaveCount(0);
   await card("alpha")
     .getByRole("button", { name: "Connection settings: alpha", exact: true })
@@ -8735,10 +8857,7 @@ test("pending queue submission preserves the next draft and prevents duplicate d
       messages.push(body.message);
       if (messages.length === 1) await held;
       return route.fulfill({
-        json: response(
-          { accepted: true, disposition: "queued" },
-          body.type,
-        ),
+        json: response({ accepted: true, disposition: "queued" }, body.type),
       });
     },
   );
@@ -8999,7 +9118,10 @@ test("snapshot overlap neither duplicates committed messages nor downgrades comp
   await expect(page.locator(".tool-card")).toContainText("const value = 1;");
   await expect(page.locator(".tool-card")).not.toContainText('"content"');
   await expect(page.locator(".read-code-path")).toHaveText("src/main.ts");
-  await expect(page.locator(".source-code-line")).toHaveAttribute("data-line", "1");
+  await expect(page.locator(".source-code-line")).toHaveAttribute(
+    "data-line",
+    "1",
+  );
   await expect(page.locator(".read-code pre code")).toHaveClass(
     /language-typescript/,
   );
@@ -9858,7 +9980,9 @@ for (const target of ["chat", "project"]) {
     await page.goto("/");
     const composer = page.locator(".composer textarea");
     await composer.fill("Recover this draft");
-    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Send message", exact: true }),
+    ).toBeEnabled();
     await composer.press("Enter");
     await expect.poll(() => pending).toBe(true);
     if (target === "chat")
@@ -11223,7 +11347,9 @@ test("edit tool renders a file diff and powershell renders as a terminal", async
     "rg -n",
   );
   await page.locator(".shell-card summary").click();
-  await expect(page.locator(".shell-card .shell-branch, .shell-card .shell-prompt")).toHaveCount(0);
+  await expect(
+    page.locator(".shell-card .shell-branch, .shell-card .shell-prompt"),
+  ).toHaveCount(0);
 });
 
 for (const mode of [
@@ -11358,9 +11484,10 @@ test("composer starts with the text box on desktop and mobile", async ({
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(textarea).toBeVisible();
-    const topInset = await textarea.evaluate((input) =>
-      input.getBoundingClientRect().top -
-      input.parentElement!.getBoundingClientRect().top,
+    const topInset = await textarea.evaluate(
+      (input) =>
+        input.getBoundingClientRect().top -
+        input.parentElement!.getBoundingClientRect().top,
     );
     expect(topInset).toBeLessThanOrEqual(2);
     await expect(
@@ -13055,7 +13182,7 @@ for (const width of [1280, 390]) {
           style.borderBottomLeftRadius,
         ];
       });
-    expect(await corners()).toEqual(["16px", "16px", "16px", "16px"]);
+    expect(await corners()).toEqual(["18px", "18px", "18px", "18px"]);
     if (width === 390)
       await page
         .getByRole("button", { name: "Toggle sidebar", exact: true })
@@ -13068,7 +13195,7 @@ for (const width of [1280, 390]) {
     await expect(
       page.locator(".message.assistant .message-heading strong"),
     ).toHaveText("rpi");
-    expect(await corners()).toEqual(["16px", "16px", "16px", "16px"]);
+    expect(await corners()).toEqual(["18px", "18px", "18px", "18px"]);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -13196,7 +13323,8 @@ test.describe("run timing regressions", () => {
       expect(request.entryIds).toContain("elapsed-final");
     }
     // The session total never borrows entry IDs from the displayed window.
-    for (const request of sessionRequests) expect(request.entryIds).toBeUndefined();
+    for (const request of sessionRequests)
+      expect(request.entryIds).toBeUndefined();
     expect(
       requests.filter((request) => !request.cursor).length,
     ).toBeGreaterThanOrEqual(2);
@@ -14511,9 +14639,7 @@ test.describe("Mermaid diagrams", () => {
           .evaluate((e: HTMLImageElement) => e.getBoundingClientRect().width),
       )
       .toBeGreaterThan(box!.width);
-    await viewer
-      .getByRole("button", { name: "Reset", exact: true })
-      .click();
+    await viewer.getByRole("button", { name: "Reset", exact: true }).click();
     await expect
       .poll(() =>
         viewer
@@ -17451,7 +17577,9 @@ test.describe("todo progress regression", () => {
           "title",
           language === "zh" ? "执行中" : "running",
         );
-        await expect(live.locator("summary .tool-row-state svg.spin")).toHaveCount(1);
+        await expect(
+          live.locator("summary .tool-row-state svg.spin"),
+        ).toHaveCount(1);
         await expect(live.locator("summary .tool-summary-meta")).toHaveText(
           summaryText(language, 6, 7),
         );
@@ -17467,7 +17595,9 @@ test.describe("todo progress regression", () => {
         await expect(status.locator(".sr-only")).toHaveText(
           operationDone(language),
         );
-        await expect(live.locator("summary .tool-row-state svg.spin")).toHaveCount(0);
+        await expect(
+          live.locator("summary .tool-row-state svg.spin"),
+        ).toHaveCount(0);
         await expect(
           live.locator("li.in-progress .todo-check svg.spin"),
         ).toHaveCount(1);
@@ -18290,9 +18420,9 @@ test.describe("ask tool card", () => {
           "title",
           zh ? "执行中" : "running",
         );
-        await expect(card.locator("summary .tool-row-state svg.spin")).toHaveCount(
-          1,
-        );
+        await expect(
+          card.locator("summary .tool-row-state svg.spin"),
+        ).toHaveCount(1);
         await expect(card.locator(".ask-empty")).toBeVisible();
         await expect(card.locator(".ask-raw")).toHaveJSProperty("open", false);
         releases[1]();
@@ -18302,9 +18432,9 @@ test.describe("ask tool card", () => {
           "title",
           zh ? "已完成" : "done",
         );
-        await expect(card.locator("summary .tool-row-state svg.spin")).toHaveCount(
-          0,
-        );
+        await expect(
+          card.locator("summary .tool-row-state svg.spin"),
+        ).toHaveCount(0);
         await expect(card.locator(".tool-elapsed")).toHaveText("0.0s");
         await expect(card.locator(".ask-empty")).toHaveCount(0);
         await expect(card.locator(".ask-options li.selected")).toHaveCount(1);
@@ -21325,7 +21455,9 @@ test("optional footer readouts use existing session data and fit on mobile", asy
   ).toBe(true);
 
   await page.reload();
-  await expect(strip.getByLabel("Agent runs: 3", { exact: true })).toBeVisible();
+  await expect(
+    strip.getByLabel("Agent runs: 3", { exact: true }),
+  ).toBeVisible();
   // The six optional readouts plus the three defaults.
   await expect(strip.locator(".composer-metric")).toHaveCount(9);
 });

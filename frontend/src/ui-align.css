@@ -1,0 +1,535 @@
+/*
+ * UI/UX alignment layer.
+ *
+ * Loaded last from main.tsx so rpi-webui's existing DOM structure, class hooks,
+ * and feature stylesheets keep working while sharing a shadcn-neutral
+ * palette, radius scale, reading geometry, and quiet chrome.
+ */
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --shell: #ffffff;
+  --sidebar: hsl(40 8% 96.8%);
+  --surface: #ffffff;
+  --soft: hsl(0 0% 96.1%);
+  --hover: hsl(0 0% 95.8%);
+  --active: hsl(40 1% 89.4%);
+  --text: hsl(240 3% 12%);
+  --muted: hsl(240 4% 40%);
+  --line: hsl(40 8% 90.5%);
+  --accent: hsl(240 4% 16%);
+  --accent-fg: hsl(0 0% 98%);
+  /* Legacy aliases: older stylesheets use --blue* as the primary ink token. */
+  --blue: var(--accent);
+  --blue-soft: var(--active);
+  --blue-text: var(--text);
+  --content-link: #207781;
+  --content-link-hover: #1b636e;
+  --danger: hsl(0 73.7% 41.8%);
+  --radius: 7px;
+  --r-compact: 8px;
+  --r-control: 12px;
+  --r-floating: 18px;
+  --r-panel: 22px;
+  --r-modal: 28px;
+  --surface-shadow: 0 4px 18px -8px hsl(240 10% 16% / 0.12);
+  --content-column-width: 49.5rem;
+  /* 20px action shelf + 14px inter-turn gap keeps the space below a message
+     identical to the space below a tool run (--transcript-tool-gap). */
+  --transcript-tool-gap: 34px;
+  --composer-pad-x: 20px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* Dark theme: #303030 canvas with lighter #383838 elevated surfaces. */
+  --bg: hsl(0 0% 19%);
+  --shell: hsl(0 0% 19%);
+  --sidebar: hsl(0 0% 22%);
+  --surface: hsl(0 0% 22%);
+  --soft: hsl(0 0% 22%);
+  --hover: hsl(0 0% 25%);
+  --active: hsl(0 0% 29.8%);
+  --text: hsl(240 4% 96%);
+  --muted: hsl(0 0% 72%);
+  --line: hsl(0 0% 28%);
+  --accent: hsl(240 5% 98%);
+  --accent-fg: hsl(0 0% 9%);
+  --blue: var(--accent);
+  --blue-soft: var(--active);
+  --blue-text: var(--text);
+  --content-link: #91d6de;
+  --content-link-hover: #d9ebe9;
+  --danger: hsl(0 93.5% 81.8%);
+  --surface-shadow: 0 6px 22px -10px hsl(240 12% 3% / 0.42);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+a {
+  color: var(--content-link);
+}
+@media (hover: hover) {
+  a:hover {
+    color: var(--content-link-hover);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Focus modality & surfaces
+   --------------------------------------------------------------------------- */
+.workspace button:focus-visible,
+.workspace a:focus-visible,
+.workspace summary:focus-visible,
+.workspace input:focus-visible,
+.workspace textarea:focus-visible,
+.workspace select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 52%, transparent);
+  outline-offset: 2px;
+}
+:root[data-focus-modality="pointer"] .workspace button:focus-visible,
+:root[data-focus-modality="pointer"] .workspace a:focus-visible,
+:root[data-focus-modality="pointer"] .workspace summary:focus-visible,
+:root[data-focus-modality="pointer"]
+  .workspace
+  [role="separator"]:focus-visible {
+  outline: none;
+}
+.workspace .composer textarea:focus-visible,
+.workspace .message-search-input input:focus-visible,
+.workspace .sidebar-search input:focus-visible {
+  outline: none;
+}
+.workspace ::selection {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Quiet workspace chrome: borderless header with compact floating controls
+   --------------------------------------------------------------------------- */
+.workspace > .sidebar {
+  border-right: 0;
+  background: var(--sidebar);
+}
+
+.workspace .toolbar {
+  height: 50px;
+  padding: 0 14px;
+  border-bottom: 0;
+  background: transparent;
+  position: relative;
+  z-index: 20;
+}
+.workspace .toolbar-left,
+.workspace .toolbar-actions {
+  gap: 2px;
+}
+.workspace .toolbar-left {
+  padding: 2px;
+  border-radius: var(--r-compact);
+}
+.workspace .toolbar-actions {
+  padding: 2px;
+  border-radius: var(--r-compact);
+  background: var(--bg);
+}
+.workspace .toolbar .icon-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.workspace .toolbar .icon-button > svg {
+  width: 14px;
+  height: 14px;
+}
+.workspace .toolbar .icon-button.selected,
+.workspace .toolbar .icon-button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--text);
+}
+.workspace .toolbar h1 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.workspace .breadcrumb {
+  gap: 7px;
+  font-size: 12px;
+}
+.workspace .breadcrumb-project {
+  color: var(--muted);
+}
+.workspace .connection {
+  margin-right: 6px;
+  font-size: 10.5px;
+}
+
+/* ---------------------------------------------------------------------------
+   Sidebar: warm canvas, pill selection, auto-hiding scrollbars
+   --------------------------------------------------------------------------- */
+.workspace .sidebar .sidebar-brand {
+  margin-bottom: 12px;
+}
+.workspace .project-session.active,
+.workspace .recent-session-row:has(.project-session-link[aria-current="page"]) {
+  background: var(--active);
+}
+.workspace .project-session,
+.workspace .project-group-header {
+  border-radius: var(--r-compact);
+}
+.workspace .project-session-link,
+.workspace .recent-session-link {
+  font-size: 12px;
+}
+.workspace .project-session-link > time,
+.workspace .recent-session-link > time {
+  font-size: 10px;
+}
+.workspace .recent-project-tag {
+  flex: 0 1 auto;
+  max-width: 76px;
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace .project-tree,
+.workspace .recent-session-list,
+.workspace .session-list {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.workspace .project-tree:hover,
+.workspace .project-tree:focus-within,
+.workspace .recent-wrap:hover .recent-session-list,
+.workspace .recent-wrap.scrolling .recent-session-list,
+.workspace .session-list:hover {
+  scrollbar-color: color-mix(in srgb, var(--text) 18%, transparent) transparent;
+}
+.workspace .project-tree::-webkit-scrollbar,
+.workspace .recent-session-list::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.workspace .project-tree::-webkit-scrollbar-track,
+.workspace .recent-session-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.workspace .project-tree::-webkit-scrollbar-thumb,
+.workspace .recent-session-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  background-clip: padding-box;
+}
+.workspace .project-tree:hover::-webkit-scrollbar-thumb,
+.workspace .project-tree:focus-within::-webkit-scrollbar-thumb,
+.workspace .recent-wrap:hover .recent-session-list::-webkit-scrollbar-thumb,
+.workspace
+  .recent-wrap.scrolling
+  .recent-session-list::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Conversation canvas & message bubbles
+   --------------------------------------------------------------------------- */
+.workspace .transcript {
+  padding: 10px 24px 22px;
+}
+.message-list {
+  max-width: var(--content-column-width);
+}
+.workspace .message {
+  padding-bottom: 20px;
+  margin-bottom: 14px;
+}
+.workspace .message-heading {
+  min-height: 18px;
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.workspace .message-heading strong {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.workspace .message-heading .brand-mark {
+  width: 14px;
+  height: 14px;
+  opacity: 0.62;
+}
+/* Keep the accessible user heading box (and a valid top edge for rhythm
+   measurements) while dropping the visual "You" caption above the bubble. */
+.workspace .message.user .message-heading {
+  width: 100%;
+  height: 0;
+  min-height: 0;
+  margin-bottom: 6px;
+  overflow: hidden;
+  opacity: 0;
+}
+.workspace .prose,
+.workspace .message.user .plain-message {
+  font-size: 16px;
+  line-height: 1.65;
+}
+html[lang^="zh"] .workspace .prose,
+html[lang^="zh"] .workspace .message.user .plain-message {
+  line-height: 1.8;
+}
+.workspace .message.user {
+  width: 100%;
+}
+.workspace .message.user .message-body {
+  width: fit-content;
+  max-width: min(85%, 36rem);
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: var(--r-floating);
+  corner-shape: superellipse(1.5);
+  background: color-mix(in srgb, var(--soft) 70%, var(--bg));
+  box-shadow: var(--surface-shadow);
+}
+.workspace .message-actions {
+  position: relative;
+  top: auto;
+  height: 20px;
+  min-height: 20px;
+  margin-top: -20px;
+}
+.workspace .message.user .message-actions,
+.workspace .message.user .message-heading {
+  width: min(85%, 36rem);
+}
+.workspace .message-actions .message-copy {
+  min-height: 20px;
+  height: 20px;
+  padding: 2px 5px;
+}
+.workspace .markdown-code-block {
+  border: 1px solid var(--line);
+  border-radius: var(--r-compact);
+}
+
+/* ---------------------------------------------------------------------------
+   Tool activity: compact hover rows with indented detail rail
+   --------------------------------------------------------------------------- */
+.workspace .tool-card {
+  border-width: 0 0 1px;
+  border-color: color-mix(in srgb, var(--line) 68%, transparent);
+  margin-bottom: 4px;
+}
+.workspace .tool-card > summary {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .workspace .tool-card > summary:hover {
+    background: color-mix(in srgb, var(--soft) 62%, transparent);
+    color: var(--text);
+  }
+}
+.workspace .tool-card .tool-action {
+  font-size: 11.5px;
+}
+.workspace .tool-detail {
+  margin: 2px 0 6px 7px;
+  padding: 6px 8px 8px 14px;
+  border-left: 1px solid color-mix(in srgb, var(--muted) 20%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Composer: adaptive draft surface, unboxed controls, quiet usage meta
+   --------------------------------------------------------------------------- */
+.workspace .composer-area {
+  max-width: calc(var(--content-column-width) + 40px);
+  padding: 6px 20px 12px;
+}
+.workspace .composer {
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: var(--r-panel);
+  corner-shape: superellipse(1.5);
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+}
+.workspace .composer:focus-within {
+  border-color: color-mix(in srgb, var(--line) 60%, var(--text));
+  box-shadow: var(--surface-shadow);
+}
+.workspace .composer textarea,
+.workspace .composer textarea:focus,
+.workspace .composer textarea:focus-visible {
+  field-sizing: content;
+  min-height: 44px;
+  height: auto;
+  max-height: 260px;
+  padding: 12px 14px 4px;
+  overflow-y: auto;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.workspace .composer textarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace .composer-footer {
+  margin: 0 8px;
+  padding: 3px 2px 5px 4px;
+  border-top: 0;
+}
+.workspace .composer-options {
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.workspace .composer-options button {
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--r-compact);
+  color: var(--muted);
+  font-size: 11px;
+}
+@media (hover: hover) {
+  .workspace .composer-options button:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+.workspace .composer-controls .send-button,
+.workspace .send-button {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+}
+@media (hover: hover) {
+  .workspace .send-button:hover:not(:disabled) {
+    background: var(--text);
+    opacity: 0.86;
+  }
+}
+.workspace .send-button:disabled {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--muted);
+  opacity: 1;
+}
+.workspace .send-button.composer-action-stop {
+  background: transparent;
+  color: var(--danger);
+}
+.workspace .send-button.composer-action-pending,
+.workspace .send-button.composer-action-pending.composer-action-stop {
+  background: var(--soft);
+}
+.workspace .composer-metrics {
+  padding: 3px 14px 6px;
+  border-top: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* ---------------------------------------------------------------------------
+   Floating menus & dialogs
+   --------------------------------------------------------------------------- */
+.dropdown-popover,
+.select-menu-popup,
+.session-context-menu {
+  border-radius: var(--r-control);
+  box-shadow: 0 12px 36px -12px rgb(0 0 0 / 0.18);
+}
+.workspace-dialog-surface,
+.modal {
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: var(--r-modal);
+  corner-shape: superellipse(1.5);
+  box-shadow: 0 24px 72px -18px rgb(0 0 0 / 0.28);
+}
+
+@media (pointer: coarse) {
+  .workspace .send-button {
+    position: relative;
+    width: 34px;
+    height: 34px;
+  }
+  .workspace .send-button::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: inherit;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Mobile: keep the 60px sticky header contract, compact draft & meta rows
+   --------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  .workspace .toolbar {
+    height: 60px;
+    padding-top: env(safe-area-inset-top);
+    border-bottom: 0;
+    background: var(--bg);
+  }
+  .workspace .toolbar .icon-button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+  .workspace .transcript {
+    padding: 8px 14px 16px;
+  }
+  .workspace .message.user .message-body {
+    max-width: 88%;
+    padding: 8px 14px;
+  }
+  .workspace .composer-area {
+    padding: 6px 12px 14px;
+  }
+  .workspace .composer {
+    border-radius: 18px;
+  }
+  .workspace .composer textarea,
+  .workspace .composer textarea:focus,
+  .workspace .composer textarea:focus-visible {
+    min-height: 40px;
+    max-height: min(220px, 26vh);
+    padding: 10px 12px 3px;
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .workspace .composer-metrics {
+    padding: 2px 12px 5px;
+  }
+  .workspace .composer-options {
+    overflow-x: auto;
+  }
+}

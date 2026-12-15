@@ -631,14 +631,26 @@ function fencedCode(text: string, syntax: string) {
 }
 
 function nativeReadRange(args: unknown, text: string) {
-  const offset = args && typeof args === "object" && "offset" in args ? args.offset : 1;
-  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || !text || /^\[Line \d+ is /.test(text)) return;
+  const offset =
+    args && typeof args === "object" && "offset" in args ? args.offset : 1;
+  if (
+    typeof offset !== "number" ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !text ||
+    /^\[Line \d+ is /.test(text)
+  )
+    return;
   const first = Math.max(offset, 1);
   const normalized = text.replace(/\r\n/g, "\n");
-  const suffix = /\n\n(\[(?:Showing lines \d+-\d+ of \d+(?: \([^\n]+\))?|\d+ more lines in file)\. Use offset=\d+ to continue\.\])$/.exec(normalized);
+  const suffix =
+    /\n\n(\[(?:Showing lines \d+-\d+ of \d+(?: \([^\n]+\))?|\d+ more lines in file)\. Use offset=\d+ to continue\.\])$/.exec(
+      normalized,
+    );
   const source = suffix ? normalized.slice(0, suffix.index) : normalized;
   const last = first + source.split("\n").length - 1;
-  if (Number.isSafeInteger(last)) return { first, last, source, notice: suffix?.[1] };
+  if (Number.isSafeInteger(last))
+    return { first, last, source, notice: suffix?.[1] };
 }
 
 /** Render read results as source code instead of wrapping them as prose. */
@@ -663,18 +675,31 @@ function ReadCode({
         language={language}
         allowCodeWrap
         firstCodeLine={range?.first}
-        codeHeader={title ? (
-          <span className="read-code-file">
-            <span className="read-code-path" title={path}>{title}</span>
-            {range ? (
-              <span className="read-code-syntax">
-                {range.first === range.last
-                  ? translate(language, "readCodeLine", { line: range.first })
-                  : translate(language, "readCodeLines", { first: range.first, last: range.last })}
+        codeHeader={
+          title ? (
+            <span className="read-code-file">
+              <span className="read-code-path" title={path}>
+                {title}
               </span>
-            ) : syntax !== "text" && <span className="read-code-syntax">{syntax.toUpperCase()}</span>}
-          </span>
-        ) : undefined}
+              {range ? (
+                <span className="read-code-syntax">
+                  {range.first === range.last
+                    ? translate(language, "readCodeLine", { line: range.first })
+                    : translate(language, "readCodeLines", {
+                        first: range.first,
+                        last: range.last,
+                      })}
+                </span>
+              ) : (
+                syntax !== "text" && (
+                  <span className="read-code-syntax">
+                    {syntax.toUpperCase()}
+                  </span>
+                )
+              )}
+            </span>
+          ) : undefined
+        }
       />
       {range?.notice && <p className="read-code-notice">{range.notice}</p>}
     </div>
@@ -930,11 +955,14 @@ export default function App() {
     );
   }
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
-  const [sessionSelectionInitialized, setSessionSelectionInitialized] = useState(false);
+  const [sessionSelectionInitialized, setSessionSelectionInitialized] =
+    useState(false);
   const desktopAttached = capabilities?.desktopAttached === true;
   const desktopLivePrompt =
     desktopAttached && capabilities?.desktopLivePrompt === true;
-  const [missingDesktopSession, setMissingDesktopSession] = useState<string | null>(null);
+  const [missingDesktopSession, setMissingDesktopSession] = useState<
+    string | null
+  >(null);
   const sessionPush = !desktopAttached && capabilities?.sessionPush === true;
   const [nativeMessageQueries, setNativeMessageQueries] = useState(false);
   // `/capabilities` describes the Web service's static command surface, not the
@@ -1040,10 +1068,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!capabilities || desktopAttached || !authChecked || (authRequired && !authenticated)) return;
+    if (
+      !capabilities ||
+      desktopAttached ||
+      !authChecked ||
+      (authRequired && !authenticated)
+    )
+      return;
     if (!readAutoUpdatePreference().enabled) return;
     void checkUpdates();
-  }, [authChecked, authRequired, authenticated, capabilities, checkUpdates, desktopAttached]);
+  }, [
+    authChecked,
+    authRequired,
+    authenticated,
+    capabilities,
+    checkUpdates,
+    desktopAttached,
+  ]);
 
   useEffect(() => {
     if (!updateTaskId) return;
@@ -1278,7 +1319,11 @@ export default function App() {
     const measure = () => {
       const root = document.querySelector<HTMLElement>(".workspace");
       if (!root) return;
-      const composer = root.querySelector<HTMLElement>(".composer");
+      // The slash palette is anchored to .composer-area's top edge (bottom:
+      // 100%), not the inner .composer box, so measure the actual anchor.
+      const composer =
+        root.querySelector<HTMLElement>(".composer-area") ??
+        root.querySelector<HTMLElement>(".composer");
       const toolbar = root.querySelector<HTMLElement>(".toolbar");
       const viewport = window.visualViewport;
       const composerTop = composer?.getBoundingClientRect().top;
@@ -1364,11 +1409,14 @@ export default function App() {
   const streamingAssistant = useRef<string | null>(null);
   const [assistantStreamRevision, setAssistantStreamRevision] = useState(0);
   const rowsBySession = useRef(
-    new Map<string, {
-      rows: Row[];
-      window?: TranscriptWindow;
-      earlier?: EarlierTranscriptPage | null;
-    }>(),
+    new Map<
+      string,
+      {
+        rows: Row[];
+        window?: TranscriptWindow;
+        earlier?: EarlierTranscriptPage | null;
+      }
+    >(),
   );
   const rowsSessionRef = useRef(sessionId);
   const earlierPage = useRef<EarlierTranscriptPage | null>(null);
@@ -1425,6 +1473,17 @@ export default function App() {
     previousDraft: string;
   } | null>(null);
   const [draft, setDraft] = useState("");
+  // Adaptive draft height: modern Chromium uses CSS `field-sizing: content`;
+  // measure scrollHeight for other engines and reset cleanly on send/switch.
+  useLayoutEffect(() => {
+    const input = composerInputRef.current;
+    if (!input || CSS.supports("field-sizing: content")) return;
+    const maxHeight = window.matchMedia("(max-width: 767px)").matches
+      ? Math.min(220, window.innerHeight * 0.26)
+      : 260;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(maxHeight, Math.max(44, input.scrollHeight))}px`;
+  }, [draft, sessionId]);
   function updateDraft(
     value: string,
     targetSession = activeSessionRef.current,
@@ -1611,8 +1670,8 @@ export default function App() {
   const hasHistoricalContext = historical.active;
   const hasTranscriptRows = Boolean(
     rows.length ||
-      hasHistoricalContext ||
-      visibleBufferedAssistant?.rows.length,
+    hasHistoricalContext ||
+    visibleBufferedAssistant?.rows.length,
   );
   const transcriptRows = hasHistoricalContext ? historical.rows : rows;
   const displayedRows = useMemo(
@@ -1947,7 +2006,12 @@ export default function App() {
       node.scrollTop = 0;
     }
     rememberTranscriptPosition();
-  }, [historical.page, historical.rows, historical.cursor, rememberTranscriptPosition]);
+  }, [
+    historical.page,
+    historical.rows,
+    historical.cursor,
+    rememberTranscriptPosition,
+  ]);
   const [mutationPending, setMutationPending] = useState(false);
   const [forkPending, setForkPending] = useState(false);
   const forkInFlight = useRef(false);
@@ -1991,13 +2055,16 @@ export default function App() {
   const footerCacheHit = cacheHitRatio(displayStats);
   const operationCounts = displayStats?.operationCounts;
   const footerValues: Record<FooterMetric, string> = {
-    cache: footerCacheHit == null ? "—" : `${Math.round(footerCacheHit * 100)}%`,
+    cache:
+      footerCacheHit == null ? "—" : `${Math.round(footerCacheHit * 100)}%`,
     context: displayContext
       ? `${formatTokens(displayContext.tokens)} / ${formatTokens(displayContext.window)}`
       : "—",
     work: "—",
     input: formatFooterTokens(inputTokenCount(displayStats)),
-    output: formatOutputTokens(cumulativeBranchOutput ?? cumulativeLegacyOutput),
+    output: formatOutputTokens(
+      cumulativeBranchOutput ?? cumulativeLegacyOutput,
+    ),
     total: formatFooterTokens(totalTokenCount(displayStats)),
     cached: formatFooterTokens(cachedTokenCount(displayStats)),
     tools: loadedToolCallCount == null ? "—" : String(loadedToolCallCount),
@@ -2533,8 +2600,9 @@ export default function App() {
   const metadataQueues = useRef(new Map<string, Promise<void>>());
   const metadataRevisions = useRef(new Map<string, number>());
   const source = useRef<ReturnType<typeof openSessionEventStream> | null>(null);
-  const [desktopPromptStream, setDesktopPromptStream] =
-    useState<ReturnType<typeof openSessionEventStream> | null>(null);
+  const [desktopPromptStream, setDesktopPromptStream] = useState<ReturnType<
+    typeof openSessionEventStream
+  > | null>(null);
   const desktopSendingRef = useRef(false);
   const [desktopSending, setDesktopSending] = useState(false);
 
@@ -2915,29 +2983,32 @@ export default function App() {
    * as the cache-hit stat (message_end → usage), instead of freezing until a
    * settlement or page reload.
    */
-  const refreshRuntimeContext = useCallback((seq: number) => {
-    const id = activeSessionRef.current;
-    if (desktopAttached || !id) return;
-    // A settlement read started after this one reports a newer estimate; its
-    // full state patch owns the runtime, so this partial patch must stand down.
-    const settlement = lastRuntimeSettlement.current;
-    contextReadSeq.current = seq;
-    void api
-      .runtimeState(id)
-      .then((state) => {
-        if (
-          activeSessionRef.current !== id ||
-          lastRuntimeSettlement.current !== settlement ||
-          contextReadSeq.current !== seq ||
-          !state.context
-        )
-          return;
-        setRuntime((previous) =>
-          previous ? { ...previous, context: state.context } : previous,
-        );
-      })
-      .catch(() => {});
-  }, [desktopAttached]);
+  const refreshRuntimeContext = useCallback(
+    (seq: number) => {
+      const id = activeSessionRef.current;
+      if (desktopAttached || !id) return;
+      // A settlement read started after this one reports a newer estimate; its
+      // full state patch owns the runtime, so this partial patch must stand down.
+      const settlement = lastRuntimeSettlement.current;
+      contextReadSeq.current = seq;
+      void api
+        .runtimeState(id)
+        .then((state) => {
+          if (
+            activeSessionRef.current !== id ||
+            lastRuntimeSettlement.current !== settlement ||
+            contextReadSeq.current !== seq ||
+            !state.context
+          )
+            return;
+          setRuntime((previous) =>
+            previous ? { ...previous, context: state.context } : previous,
+          );
+        })
+        .catch(() => {});
+    },
+    [desktopAttached],
+  );
 
   const applyEvent = useCallback(
     (event: SeqEvent, seq: number) => {
@@ -3650,10 +3721,22 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!capabilities || sessionPush || !authChecked || (authRequired && !authenticated))
+    if (
+      !capabilities ||
+      sessionPush ||
+      !authChecked ||
+      (authRequired && !authenticated)
+    )
       return;
     return startVisibleInterval(5000, () => void refreshSessions(false));
-  }, [capabilities, sessionPush, authChecked, authRequired, authenticated, refreshSessions]);
+  }, [
+    capabilities,
+    sessionPush,
+    authChecked,
+    authRequired,
+    authenticated,
+    refreshSessions,
+  ]);
 
   /**
    * Keep the selected host alive on legacy servers without push subscriptions.
@@ -3670,7 +3753,12 @@ export default function App() {
     ? null
     : (capabilities?.sessionIdleTimeoutSeconds ?? null);
   useEffect(() => {
-    if (sessionPush || !sessionId || !idleTimeoutSeconds || idleTimeoutSeconds <= 0)
+    if (
+      sessionPush ||
+      !sessionId ||
+      !idleTimeoutSeconds ||
+      idleTimeoutSeconds <= 0
+    )
       return;
     if (!authChecked || (authRequired && !authenticated)) return;
     const probe = () => {
@@ -3690,7 +3778,14 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", probe);
     };
-  }, [sessionId, sessionPush, idleTimeoutSeconds, authChecked, authRequired, authenticated]);
+  }, [
+    sessionId,
+    sessionPush,
+    idleTimeoutSeconds,
+    authChecked,
+    authRequired,
+    authenticated,
+  ]);
 
   useEffect(() => {
     saveLanguage(language);
@@ -3902,10 +3997,13 @@ export default function App() {
     refreshSessions,
   ]);
 
-  const sessionWebSocket = !desktopAttached && capabilities?.sessionWebSocket === true;
-  const needsInventoryStream = !sessionId || connectionFailed || status === "closed";
+  const sessionWebSocket =
+    !desktopAttached && capabilities?.sessionWebSocket === true;
+  const needsInventoryStream =
+    !sessionId || connectionFailed || status === "closed";
   useEffect(() => {
-    if (!sessionPush || !sessionSelectionInitialized || !needsInventoryStream) return;
+    if (!sessionPush || !sessionSelectionInitialized || !needsInventoryStream)
+      return;
     if (!authChecked || (authRequired && !authenticated)) return;
     const requests = new AbortController();
     const navigation = navigationRevision.current;
@@ -4142,9 +4240,12 @@ export default function App() {
       snapshot: Awaited<ReturnType<typeof snapshotOf>>,
       initial = false,
     ) => {
-      const previous = initial && previewWindow ? previewWindow : snapshotWindow;
+      const previous =
+        initial && previewWindow ? previewWindow : snapshotWindow;
       const earlier = initial
-        ? (previewWindow ? null : (cachedTranscript?.earlier ?? null))
+        ? previewWindow
+          ? null
+          : (cachedTranscript?.earlier ?? null)
         : earlierPage.current;
       const retained = retainEarlierTranscript(previous, earlier, snapshot);
       const first = retained?.firstId ?? snapshot.firstId ?? "";
@@ -4307,7 +4408,9 @@ export default function App() {
         if (name === "resync_required") {
           let terminal = false;
           try {
-            const hint = JSON.parse(event.data) as { terminal?: boolean } | null;
+            const hint = JSON.parse(event.data) as {
+              terminal?: boolean;
+            } | null;
             terminal = hint?.terminal === true;
           } catch {
             // Older services may omit the recovery details.
@@ -4810,9 +4913,7 @@ export default function App() {
           if (runActive) {
             const timestamp = value.openOperations?.find((record) => {
               const intent = record.intent as
-                | { kind?: unknown }
-                | null
-                | undefined;
+                { kind?: unknown } | null | undefined;
               return record.lane === "main" && intent?.kind === "run";
             })?.timestamp;
             if (
@@ -4866,9 +4967,13 @@ export default function App() {
   // invalidate it after native acceptance and delivery.
   useEffect(() => {
     if (
-      desktopAttached || sessionPush || !sessionId ||
-      (!runActive && !pendingSend) || !sessionHydrated
-    ) return;
+      desktopAttached ||
+      sessionPush ||
+      !sessionId ||
+      (!runActive && !pendingSend) ||
+      !sessionHydrated
+    )
+      return;
     if (!supported.has("get_queue")) return;
     return startVisibleInterval(1500, () => {
       if (!queueAbort.current) void refreshQueue(sessionId);
@@ -4885,7 +4990,8 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (desktopAttached || !sessionId || loadingSession || !sessionHydrated) return;
+    if (desktopAttached || !sessionId || loadingSession || !sessionHydrated)
+      return;
     const timer = window.setTimeout(() => {
       void refreshDiagnostics(sessionId, !sessionPush);
     }, 450);
@@ -5694,7 +5800,10 @@ export default function App() {
         // Capture at response time: the reader may have moved while the request ran.
         rememberTranscriptPosition();
         earlierPage.current = {
-          messages: [...page.messages, ...(earlierPage.current?.messages ?? [])],
+          messages: [
+            ...page.messages,
+            ...(earlierPage.current?.messages ?? []),
+          ],
           rows: prependRows(older, earlierPage.current?.rows ?? []),
           firstId: nextId,
           hasMore: more,
@@ -5885,7 +5994,10 @@ export default function App() {
         const actionLink =
           isCodex &&
           parseAuthorizationUrl(url)?.origin === "https://auth.openai.com"
-            ? { url, label: t("oauthOpenAuthorization", { provider: "ChatGPT" }) }
+            ? {
+                url,
+                label: t("oauthOpenAuthorization", { provider: "ChatGPT" }),
+              }
             : undefined;
         if (url && !actionLink)
           window.open(url, "rpi-oauth", "noopener,noreferrer");
@@ -5906,7 +6018,8 @@ export default function App() {
           value: value.trim(),
         });
       }
-      if (isCurrent()) await reportOAuth(provider, result.status, onAuthenticated);
+      if (isCurrent())
+        await reportOAuth(provider, result.status, onAuthenticated);
     } catch (cause) {
       if (!isCurrent()) return;
       if (isCodex && mode === "device") {
@@ -6487,7 +6600,11 @@ export default function App() {
   function select(
     id: string,
     selectedProjectId?: string,
-    options: { keepSidebarOpen?: boolean; panel?: PanelView; readOnly?: boolean } = {},
+    options: {
+      keepSidebarOpen?: boolean;
+      panel?: PanelView;
+      readOnly?: boolean;
+    } = {},
   ) {
     pendingNotificationContinue.current = null;
     // refreshSessions publishes this ref before React renders: URL initialization
@@ -7148,303 +7265,309 @@ export default function App() {
                 { value: "en", label: "English" },
               ]}
             />
-            {!desktopAttached && <>
-            <div className="auto-update-settings">
-              <div className="settings-row">
-                <div className="settings-row-label">
-                  <label htmlFor="settings-auto-update-enabled">
-                    {language === "zh"
-                      ? "打开页面时检查新版本"
-                      : "Check for new versions on open"}
-                  </label>
-                  <span className="settings-row-hint">
-                    {language === "zh"
-                      ? "仅提示，不自动安装；安装后重启 rpi 宿主生效"
-                      : "Notifies only; restart the rpi host after installing"}
-                  </span>
-                </div>
-                <label className="settings-switch">
-                  <input
-                    id="settings-auto-update-enabled"
-                    type="checkbox"
-                    checked={autoUpdate.enabled}
-                    onChange={(event) => {
-                      const next = { enabled: event.target.checked };
-                      setAutoUpdate(next);
-                      writeAutoUpdatePreference(next);
-                      if (next.enabled) void checkUpdates();
-                    }}
-                  />
-                </label>
-              </div>
-              <div className="update-targets">
-                <div className="update-target">
-                  <div className="update-target-info">
-                    <strong>
-                      {language === "zh" ? "宿主 rpi" : "rpi host"}
-                    </strong>
-                    <span>
-                      {language === "zh" ? "当前" : "Current"}: v
-                      {updateInfo?.host?.current ?? "—"}
-                      {updateInfo?.host?.latest
-                        ? ` · ${language === "zh" ? "最新" : "latest"}: v${updateInfo.host.latest}`
-                        : ""}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!updateInfo?.host?.updatable || updateRunning}
-                    onClick={() => void startUpdate("host")}
-                  >
-                    {language === "zh" ? "更新" : "Update"}
-                  </button>
-                </div>
-                <div className="update-target">
-                  <div className="update-target-info">
-                    <strong>rpi-web</strong>
-                    <span>
-                      {language === "zh" ? "当前" : "Current"}: v
-                      {webExtensionUpdate?.current ?? "—"}
-                      {webExtensionUpdate?.latest
-                        ? ` · ${language === "zh" ? "最新" : "latest"}: v${webExtensionUpdate.latest}`
-                        : ""}
-                      {webExtensionUpdate?.reason === "local-install"
-                        ? ` · ${language === "zh" ? "本地安装，不适用" : "local install"}`
-                        : ""}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!webExtensionUpdate?.updatable || updateRunning}
-                    onClick={() => void startUpdate("extension")}
-                  >
-                    {language === "zh" ? "更新" : "Update"}
-                  </button>
-                </div>
-              </div>
-              <details className="update-advanced">
-                <summary>
-                  {language === "zh"
-                    ? "检查代理与手动检查"
-                    : "Check proxy and manual check"}
-                </summary>
-                <div className="update-proxy">
-                  <label htmlFor="settings-update-proxy">
-                    {language === "zh"
-                      ? "代理地址（可选）"
-                      : "Proxy URL (optional)"}
-                  </label>
-                  <input
-                    id="settings-update-proxy"
-                    className="settings-text"
-                    type="url"
-                    placeholder="http://127.0.0.1:7890"
-                    value={proxyDraft}
-                    onChange={(event) => setProxyDraft(event.target.value)}
-                  />
-                  <p className="form-hint">
-                    {language === "zh"
-                      ? "填写本地代理监听地址，不是订阅链接。仅支持 http:// 或 https://。"
-                      : "Enter a local proxy listener URL, not a subscription link. Only http:// and https:// are supported."}
-                  </p>
-                  <div className="update-proxy-actions">
-                    <button
-                      type="button"
-                      disabled={proxyBusy}
-                      onClick={() => void saveProxy()}
-                    >
-                      {language === "zh" ? "保存代理" : "Save proxy"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={proxyBusy}
-                      onClick={() => {
-                        // A rejected clear must report, and the draft only
-                        // changes once the server accepted it.
-                        setUpdateError("");
-                        void api
-                          .saveUpdatesProxy("")
-                          .then((result) => {
-                            setProxyDraft("");
-                            setUpdateInfo((previous) =>
-                              previous
-                                ? {
-                                    ...previous,
-                                    proxy: result.proxy,
-                                    proxyConfigured: result.proxyConfigured,
-                                  }
-                                : previous,
-                            );
-                          })
-                          .catch((cause: unknown) =>
-                            setUpdateError(
-                              cause instanceof Error
-                                ? cause.message
-                                : String(cause),
-                            ),
-                          );
-                      }}
-                    >
-                      {language === "zh" ? "清除" : "Clear"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={updateBusy}
-                      onClick={() => void checkUpdates(true)}
-                    >
-                      <RefreshCw
-                        size={14}
-                        className={updateBusy ? "spin" : undefined}
-                      />
-                      {language === "zh" ? "立即检查" : "Check now"}
-                    </button>
-                  </div>
-                </div>
-              </details>
-              {updateTask && (
-                <div className="update-task" role="status">
-                  <strong>
-                    {updateTask.state === "running"
-                      ? language === "zh"
-                        ? "更新进行中"
-                        : "Update running"
-                      : updateTask.state === "succeeded"
-                        ? language === "zh"
-                          ? "更新成功"
-                          : "Update succeeded"
-                        : language === "zh"
-                          ? "更新失败"
-                          : "Update failed"}
-                  </strong>
-                  <span>{updateTask.message}</span>
-                  {updateTask.log && (
-                    <pre className="update-log">{updateTask.log}</pre>
-                  )}
-                </div>
-              )}
-              {updateInfo?.error && (
-                <p className="form-hint update-error">{updateInfo.error}</p>
-              )}
-              {updateError && (
-                <p className="form-hint update-error">{updateError}</p>
-              )}
-              {updateTimeout && (
-                <p className="form-hint update-error">
-                  {language === "zh"
-                    ? "更新仍在运行，请稍后重新打开设置查看结果。"
-                    : "The update is still running. Reopen Settings later to check the result."}
-                </p>
-              )}
-              {updateInfo?.checkedAt && (
-                <p className="form-hint">
-                  {language === "zh" ? "上次检查" : "Last checked"}:{" "}
-                  {new Date(updateInfo.checkedAt).toLocaleString(
-                    language === "zh" ? "zh-CN" : "en-US",
-                  )}
-                </p>
-              )}
-            </div>
-            <div className="auto-archive-settings">
-              <div className="settings-row settings-row-days">
-                <div className="settings-row-label">
-                  <label htmlFor="settings-auto-archive-days">
-                    {language === "zh"
-                      ? "自动归档不活跃的聊天"
-                      : "Auto-archive inactive chats"}
-                  </label>
-                  <span className="settings-row-hint">
-                    {language === "zh"
-                      ? "将一段时间未活动的本地聊天归档"
-                      : "Archive local chats after a period of inactivity"}
-                  </span>
-                </div>
-                <MenuSelect
-                  id="settings-auto-archive-days"
-                  label={
-                    language === "zh"
-                      ? "自动归档不活跃的聊天"
-                      : "Auto-archive inactive chats"
-                  }
-                  value={
-                    autoArchive.enabled && autoArchive.days > 0
-                      ? String(
-                          normalizeSessionAutoArchiveDays(autoArchive.days),
-                        )
-                      : "never"
-                  }
-                  onChange={(value) =>
-                    setAutoArchive((previous) => ({
-                      ...previous,
-                      enabled: value !== "never",
-                      days:
-                        value === "never"
-                          ? previous.days
-                          : normalizeSessionAutoArchiveDays(value),
-                    }))
-                  }
-                  options={[
-                    {
-                      value: "never",
-                      label: language === "zh" ? "永不" : "Never",
-                    },
-                    ...sessionAutoArchiveOptions(autoArchive.days).map(
-                      (days) => ({
-                        value: String(days),
-                        label:
-                          language === "zh"
-                            ? `${days} 天`
-                            : `${days} day${days === 1 ? "" : "s"}`,
-                      }),
-                    ),
-                  ]}
-                />
-              </div>
-            </div>
-            <div className="footer-metric-settings">
-              <details className="footer-metric-collapse">
-                <summary className="settings-row footer-metric-summary">
-                  <div className="settings-row-label">
-                    <label>{t("footerMetrics")}</label>
-                    <span className="settings-row-hint">
-                      {t("footerMetricsHint")}
-                    </span>
-                  </div>
-                </summary>
-                {FOOTER_METRICS.map((metric) => (
-                  <div className="settings-row" key={metric}>
+            {!desktopAttached && (
+              <>
+                <div className="auto-update-settings">
+                  <div className="settings-row">
                     <div className="settings-row-label">
-                      <label htmlFor={`settings-footer-${metric}`}>
-                        {t(FOOTER_METRIC_LABELS[metric].label)}
+                      <label htmlFor="settings-auto-update-enabled">
+                        {language === "zh"
+                          ? "打开页面时检查新版本"
+                          : "Check for new versions on open"}
                       </label>
+                      <span className="settings-row-hint">
+                        {language === "zh"
+                          ? "仅提示，不自动安装；安装后重启 rpi 宿主生效"
+                          : "Notifies only; restart the rpi host after installing"}
+                      </span>
                     </div>
-                    <span className="settings-switch">
+                    <label className="settings-switch">
                       <input
-                        id={`settings-footer-${metric}`}
+                        id="settings-auto-update-enabled"
                         type="checkbox"
-                        checked={footerMetrics.includes(metric)}
-                        onChange={(event) =>
-                          setFooterMetrics((previous) =>
-                            normalizeFooterMetrics(
-                              event.target.checked
-                                ? [...previous, metric]
-                                : previous.filter((item) => item !== metric),
-                            ),
-                          )
-                        }
+                        checked={autoUpdate.enabled}
+                        onChange={(event) => {
+                          const next = { enabled: event.target.checked };
+                          setAutoUpdate(next);
+                          writeAutoUpdatePreference(next);
+                          if (next.enabled) void checkUpdates();
+                        }}
                       />
-                    </span>
+                    </label>
                   </div>
-                ))}
-              </details>
-            </div>
-            {capabilities?.autoName !== undefined && (
-              <p className="form-hint">
-                {capabilities.autoName
-                  ? t("smartNamesHint")
-                  : t("smartNamesDisabled")}
-              </p>
+                  <div className="update-targets">
+                    <div className="update-target">
+                      <div className="update-target-info">
+                        <strong>
+                          {language === "zh" ? "宿主 rpi" : "rpi host"}
+                        </strong>
+                        <span>
+                          {language === "zh" ? "当前" : "Current"}: v
+                          {updateInfo?.host?.current ?? "—"}
+                          {updateInfo?.host?.latest
+                            ? ` · ${language === "zh" ? "最新" : "latest"}: v${updateInfo.host.latest}`
+                            : ""}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!updateInfo?.host?.updatable || updateRunning}
+                        onClick={() => void startUpdate("host")}
+                      >
+                        {language === "zh" ? "更新" : "Update"}
+                      </button>
+                    </div>
+                    <div className="update-target">
+                      <div className="update-target-info">
+                        <strong>rpi-web</strong>
+                        <span>
+                          {language === "zh" ? "当前" : "Current"}: v
+                          {webExtensionUpdate?.current ?? "—"}
+                          {webExtensionUpdate?.latest
+                            ? ` · ${language === "zh" ? "最新" : "latest"}: v${webExtensionUpdate.latest}`
+                            : ""}
+                          {webExtensionUpdate?.reason === "local-install"
+                            ? ` · ${language === "zh" ? "本地安装，不适用" : "local install"}`
+                            : ""}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={
+                          !webExtensionUpdate?.updatable || updateRunning
+                        }
+                        onClick={() => void startUpdate("extension")}
+                      >
+                        {language === "zh" ? "更新" : "Update"}
+                      </button>
+                    </div>
+                  </div>
+                  <details className="update-advanced">
+                    <summary>
+                      {language === "zh"
+                        ? "检查代理与手动检查"
+                        : "Check proxy and manual check"}
+                    </summary>
+                    <div className="update-proxy">
+                      <label htmlFor="settings-update-proxy">
+                        {language === "zh"
+                          ? "代理地址（可选）"
+                          : "Proxy URL (optional)"}
+                      </label>
+                      <input
+                        id="settings-update-proxy"
+                        className="settings-text"
+                        type="url"
+                        placeholder="http://127.0.0.1:7890"
+                        value={proxyDraft}
+                        onChange={(event) => setProxyDraft(event.target.value)}
+                      />
+                      <p className="form-hint">
+                        {language === "zh"
+                          ? "填写本地代理监听地址，不是订阅链接。仅支持 http:// 或 https://。"
+                          : "Enter a local proxy listener URL, not a subscription link. Only http:// and https:// are supported."}
+                      </p>
+                      <div className="update-proxy-actions">
+                        <button
+                          type="button"
+                          disabled={proxyBusy}
+                          onClick={() => void saveProxy()}
+                        >
+                          {language === "zh" ? "保存代理" : "Save proxy"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={proxyBusy}
+                          onClick={() => {
+                            // A rejected clear must report, and the draft only
+                            // changes once the server accepted it.
+                            setUpdateError("");
+                            void api
+                              .saveUpdatesProxy("")
+                              .then((result) => {
+                                setProxyDraft("");
+                                setUpdateInfo((previous) =>
+                                  previous
+                                    ? {
+                                        ...previous,
+                                        proxy: result.proxy,
+                                        proxyConfigured: result.proxyConfigured,
+                                      }
+                                    : previous,
+                                );
+                              })
+                              .catch((cause: unknown) =>
+                                setUpdateError(
+                                  cause instanceof Error
+                                    ? cause.message
+                                    : String(cause),
+                                ),
+                              );
+                          }}
+                        >
+                          {language === "zh" ? "清除" : "Clear"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updateBusy}
+                          onClick={() => void checkUpdates(true)}
+                        >
+                          <RefreshCw
+                            size={14}
+                            className={updateBusy ? "spin" : undefined}
+                          />
+                          {language === "zh" ? "立即检查" : "Check now"}
+                        </button>
+                      </div>
+                    </div>
+                  </details>
+                  {updateTask && (
+                    <div className="update-task" role="status">
+                      <strong>
+                        {updateTask.state === "running"
+                          ? language === "zh"
+                            ? "更新进行中"
+                            : "Update running"
+                          : updateTask.state === "succeeded"
+                            ? language === "zh"
+                              ? "更新成功"
+                              : "Update succeeded"
+                            : language === "zh"
+                              ? "更新失败"
+                              : "Update failed"}
+                      </strong>
+                      <span>{updateTask.message}</span>
+                      {updateTask.log && (
+                        <pre className="update-log">{updateTask.log}</pre>
+                      )}
+                    </div>
+                  )}
+                  {updateInfo?.error && (
+                    <p className="form-hint update-error">{updateInfo.error}</p>
+                  )}
+                  {updateError && (
+                    <p className="form-hint update-error">{updateError}</p>
+                  )}
+                  {updateTimeout && (
+                    <p className="form-hint update-error">
+                      {language === "zh"
+                        ? "更新仍在运行，请稍后重新打开设置查看结果。"
+                        : "The update is still running. Reopen Settings later to check the result."}
+                    </p>
+                  )}
+                  {updateInfo?.checkedAt && (
+                    <p className="form-hint">
+                      {language === "zh" ? "上次检查" : "Last checked"}:{" "}
+                      {new Date(updateInfo.checkedAt).toLocaleString(
+                        language === "zh" ? "zh-CN" : "en-US",
+                      )}
+                    </p>
+                  )}
+                </div>
+                <div className="auto-archive-settings">
+                  <div className="settings-row settings-row-days">
+                    <div className="settings-row-label">
+                      <label htmlFor="settings-auto-archive-days">
+                        {language === "zh"
+                          ? "自动归档不活跃的聊天"
+                          : "Auto-archive inactive chats"}
+                      </label>
+                      <span className="settings-row-hint">
+                        {language === "zh"
+                          ? "将一段时间未活动的本地聊天归档"
+                          : "Archive local chats after a period of inactivity"}
+                      </span>
+                    </div>
+                    <MenuSelect
+                      id="settings-auto-archive-days"
+                      label={
+                        language === "zh"
+                          ? "自动归档不活跃的聊天"
+                          : "Auto-archive inactive chats"
+                      }
+                      value={
+                        autoArchive.enabled && autoArchive.days > 0
+                          ? String(
+                              normalizeSessionAutoArchiveDays(autoArchive.days),
+                            )
+                          : "never"
+                      }
+                      onChange={(value) =>
+                        setAutoArchive((previous) => ({
+                          ...previous,
+                          enabled: value !== "never",
+                          days:
+                            value === "never"
+                              ? previous.days
+                              : normalizeSessionAutoArchiveDays(value),
+                        }))
+                      }
+                      options={[
+                        {
+                          value: "never",
+                          label: language === "zh" ? "永不" : "Never",
+                        },
+                        ...sessionAutoArchiveOptions(autoArchive.days).map(
+                          (days) => ({
+                            value: String(days),
+                            label:
+                              language === "zh"
+                                ? `${days} 天`
+                                : `${days} day${days === 1 ? "" : "s"}`,
+                          }),
+                        ),
+                      ]}
+                    />
+                  </div>
+                </div>
+                <div className="footer-metric-settings">
+                  <details className="footer-metric-collapse">
+                    <summary className="settings-row footer-metric-summary">
+                      <div className="settings-row-label">
+                        <label>{t("footerMetrics")}</label>
+                        <span className="settings-row-hint">
+                          {t("footerMetricsHint")}
+                        </span>
+                      </div>
+                    </summary>
+                    {FOOTER_METRICS.map((metric) => (
+                      <div className="settings-row" key={metric}>
+                        <div className="settings-row-label">
+                          <label htmlFor={`settings-footer-${metric}`}>
+                            {t(FOOTER_METRIC_LABELS[metric].label)}
+                          </label>
+                        </div>
+                        <span className="settings-switch">
+                          <input
+                            id={`settings-footer-${metric}`}
+                            type="checkbox"
+                            checked={footerMetrics.includes(metric)}
+                            onChange={(event) =>
+                              setFooterMetrics((previous) =>
+                                normalizeFooterMetrics(
+                                  event.target.checked
+                                    ? [...previous, metric]
+                                    : previous.filter(
+                                        (item) => item !== metric,
+                                      ),
+                                ),
+                              )
+                            }
+                          />
+                        </span>
+                      </div>
+                    ))}
+                  </details>
+                </div>
+                {capabilities?.autoName !== undefined && (
+                  <p className="form-hint">
+                    {capabilities.autoName
+                      ? t("smartNamesHint")
+                      : t("smartNamesDisabled")}
+                  </p>
+                )}
+              </>
             )}
-            </>}
             {authRequired && (
               <button
                 type="button"
@@ -8028,7 +8151,8 @@ export default function App() {
                     else if (
                       !historical.loading &&
                       historical.hasMoreAfter &&
-                      node.scrollHeight - node.scrollTop - node.clientHeight <= 24
+                      node.scrollHeight - node.scrollTop - node.clientHeight <=
+                        24
                     )
                       historical.later();
                     return;
@@ -8207,11 +8331,15 @@ export default function App() {
                       </div>
                     ))}
 
-                  <ProjectImageContext.Provider value={desktopAttached ? undefined : project}>
+                  <ProjectImageContext.Provider
+                    value={desktopAttached ? undefined : project}
+                  >
                     <ToolProgramProvider
                       key={`${streamBinding}:${historical.active}:${historical.target?.entryId ?? ""}:${historical.page?.firstId ?? ""}`}
                       sessionId={sessionId}
-                      enabled={!desktopAttached && !loadingSession && !connectionFailed}
+                      enabled={
+                        !desktopAttached && !loadingSession && !connectionFailed
+                      }
                     >
                       {displayedRows.map((row) => {
                         // A historical window may begin mid-run, without all run
@@ -8234,7 +8362,9 @@ export default function App() {
                                 todoHistory={group?.previous}
                                 groupedTools={toolGroup}
                                 language={language}
-                                onSpeak={desktopAttached ? undefined : speakMessage}
+                                onSpeak={
+                                  desktopAttached ? undefined : speakMessage
+                                }
                                 readingRowId={readingRowId}
                                 onFork={
                                   desktopAttached || visiblePreview
@@ -8271,7 +8401,9 @@ export default function App() {
                                 }
                               />
                             )}
-                            {!desktopAttached && group !== null && !foldedTool &&
+                            {!desktopAttached &&
+                              group !== null &&
+                              !foldedTool &&
                               row.kind === "tool" &&
                               parentToolCallId(row) && (
                                 <ToolProgramChildren
@@ -8433,386 +8565,405 @@ export default function App() {
                 </div>
               </form>
             )}
-            {!desktopAttached && <form
-              className={`composer-area${dialog ? " composer-area-answering" : ""}`}
-              onSubmit={submit}
-            >
-              {/* The pending question covers the composer's own box instead of
+            {!desktopAttached && (
+              <form
+                className={`composer-area${dialog ? " composer-area-answering" : ""}`}
+                onSubmit={submit}
+              >
+                {/* The pending question covers the composer's own box instead of
                   stacking above it: the column keeps its height, the answer box
                   appears where the user already types, and nothing has to be
                   paged or scrolled to reach it. The composer stays mounted (its
                   draft, attachments and pending state survive) and is simply
                   painted over until the question is answered. */}
-              {dialog && (
-                <DialogDock
-                  key={dialog.requestId}
-                  dialog={dialog}
-                  answer={dialogAnswer}
-                  busy={dialogBusy}
-                  language={language}
-                  onAnswer={setDialogAnswer}
-                  onSubmit={(value) => void answerDialog(value)}
-                  onCancel={() => void answerDialog(null, true)}
-                />
-              )}
-              {slashMatches.length > 0 && (
-                <div className="slash-menu">
-                  {slashMatches.map((command) => (
-                    <button
-                      type="button"
-                      key={command.name}
-                      className="slash-item"
-                      disabled={
-                        !command.enabled ||
-                        (!liveReady && !LOCAL_SLASH_COMMANDS.has(command.name))
-                      }
-                      onClick={() => void runSlash(command.name)}
-                    >
-                      <code>{command.usage}</code>
-                      <span className="muted">{command.hint}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {pendingQueueItems.length > 0 && (
-                <div
-                  className={`composer-queue-panel${queueOpen ? " is-open" : ""}`}
-                  aria-label={t("queue")}
-                >
-                  <button
-                    type="button"
-                    className="composer-queue-heading"
-                    aria-label={t(queueOpen ? "closeQueue" : "viewQueue")}
-                    aria-expanded={queueOpen}
-                    onClick={() => setQueueOpen((value) => !value)}
-                  >
-                    <span>
-                      <ListTodo size={13} aria-hidden="true" />
-                      <em>{pendingQueueItems.length}</em>
-                      {!queueOpen && pendingQueueItems[0]?.text && (
-                        <span className="composer-queue-preview">
-                          {pendingQueueItems[0].text}
-                        </span>
-                      )}
-                    </span>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </button>
-                  <div className="composer-queue-list">
-                    {pendingQueueItems.map((item) => (
-                      <div className="composer-queue-item" key={item.entryId}>
-                        <span>{item.text || t("nonTextMessage")}</span>
-                        {isEditableQueueItem(item) && renderQueueActions(item)}
-                      </div>
+                {dialog && (
+                  <DialogDock
+                    key={dialog.requestId}
+                    dialog={dialog}
+                    answer={dialogAnswer}
+                    busy={dialogBusy}
+                    language={language}
+                    onAnswer={setDialogAnswer}
+                    onSubmit={(value) => void answerDialog(value)}
+                    onCancel={() => void answerDialog(null, true)}
+                  />
+                )}
+                {slashMatches.length > 0 && (
+                  <div className="slash-menu">
+                    {slashMatches.map((command) => (
+                      <button
+                        type="button"
+                        key={command.name}
+                        className="slash-item"
+                        disabled={
+                          !command.enabled ||
+                          (!liveReady &&
+                            !LOCAL_SLASH_COMMANDS.has(command.name))
+                        }
+                        onClick={() => void runSlash(command.name)}
+                      >
+                        <code>{command.usage}</code>
+                        <span className="muted">{command.hint}</span>
+                      </button>
                     ))}
                   </div>
-                </div>
-              )}
-              {attachments.length > 0 && (
-                <div
-                  className="composer-attachments"
-                  aria-label={t("attachedFiles")}
-                >
-                  {attachments.map((file) => (
-                    <AttachmentCard
-                      key={file.path}
-                      {...file}
-                      language={language}
-                      onRemove={() => removeAttachment(file.path)}
-                    />
-                  ))}
-                </div>
-              )}
-              <div
-                className={`composer${dropping ? " composer-dropping" : ""}`}
-                onDragEnter={onComposerDragEnter}
-                onDragOver={onComposerDragOver}
-                onDragLeave={onComposerDragLeave}
-                onDrop={onComposerDrop}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    const files = Array.from(event.currentTarget.files ?? []);
-                    // Reset before uploading so cancellation and selecting the
-                    // identical file again always produce a fresh change event.
-                    event.currentTarget.value = "";
-                    void uploadFiles(files);
-                  }}
-                />
-                {dropping && (
-                  <div className="composer-drop-hint" aria-hidden="true">
-                    <Paperclip size={14} />
-                    <span>{t("dropFilesHere")}</span>
+                )}
+                {pendingQueueItems.length > 0 && (
+                  <div
+                    className={`composer-queue-panel${queueOpen ? " is-open" : ""}`}
+                    aria-label={t("queue")}
+                  >
+                    <button
+                      type="button"
+                      className="composer-queue-heading"
+                      aria-label={t(queueOpen ? "closeQueue" : "viewQueue")}
+                      aria-expanded={queueOpen}
+                      onClick={() => setQueueOpen((value) => !value)}
+                    >
+                      <span>
+                        <ListTodo size={13} aria-hidden="true" />
+                        <em>{pendingQueueItems.length}</em>
+                        {!queueOpen && pendingQueueItems[0]?.text && (
+                          <span className="composer-queue-preview">
+                            {pendingQueueItems[0].text}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                    <div className="composer-queue-list">
+                      {pendingQueueItems.map((item) => (
+                        <div className="composer-queue-item" key={item.entryId}>
+                          <span>{item.text || t("nonTextMessage")}</span>
+                          {isEditableQueueItem(item) &&
+                            renderQueueActions(item)}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
-                <textarea
-                  ref={composerInputRef}
-                  value={draft}
-                  readOnly={Boolean(visiblePreview)}
-                  onPaste={(event) => {
-                    if (visiblePreview || !sessionId || !projectId) return;
-                    const clipboard = event.clipboardData;
-                    const files = Array.from(clipboard.files);
-                    // Some browsers expose clipboard files only through items.
-                    if (!files.length) {
-                      for (const item of Array.from(clipboard.items)) {
-                        if (item.kind !== "file") continue;
-                        const file = item.getAsFile();
-                        if (file) files.push(file);
+                {attachments.length > 0 && (
+                  <div
+                    className="composer-attachments"
+                    aria-label={t("attachedFiles")}
+                  >
+                    {attachments.map((file) => (
+                      <AttachmentCard
+                        key={file.path}
+                        {...file}
+                        language={language}
+                        onRemove={() => removeAttachment(file.path)}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div
+                  className={`composer${dropping ? " composer-dropping" : ""}`}
+                  onDragEnter={onComposerDragEnter}
+                  onDragOver={onComposerDragOver}
+                  onDragLeave={onComposerDragLeave}
+                  onDrop={onComposerDrop}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      // Reset before uploading so cancellation and selecting the
+                      // identical file again always produce a fresh change event.
+                      event.currentTarget.value = "";
+                      void uploadFiles(files);
+                    }}
+                  />
+                  {dropping && (
+                    <div className="composer-drop-hint" aria-hidden="true">
+                      <Paperclip size={14} />
+                      <span>{t("dropFilesHere")}</span>
+                    </div>
+                  )}
+                  <textarea
+                    ref={composerInputRef}
+                    value={draft}
+                    readOnly={Boolean(visiblePreview)}
+                    onPaste={(event) => {
+                      if (visiblePreview || !sessionId || !projectId) return;
+                      const clipboard = event.clipboardData;
+                      const files = Array.from(clipboard.files);
+                      // Some browsers expose clipboard files only through items.
+                      if (!files.length) {
+                        for (const item of Array.from(clipboard.items)) {
+                          if (item.kind !== "file") continue;
+                          const file = item.getAsFile();
+                          if (file) files.push(file);
+                        }
                       }
-                    }
-                    // A pasted `file://` URL or local path is text, not an
-                    // upload. Prefer the browser's native text paste so the
-                    // current selection is replaced normally; providers that
-                    // expose only a path File get an explicit text insert.
-                    if (!files.length) return;
-                    const pathFiles = files.filter(isPathLikePastedFile);
-                    if (pathFiles.length) {
-                      const text = clipboard.getData("text/plain");
-                      if (!text) {
-                        event.preventDefault();
-                        const insert = pathFiles
-                          .map((file) => file.name)
-                          .join("\n");
-                        const start = event.currentTarget.selectionStart;
-                        const end = event.currentTarget.selectionEnd;
-                        updateDraft(
-                          draft.slice(0, start) + insert + draft.slice(end),
-                          sessionId,
+                      // A pasted `file://` URL or local path is text, not an
+                      // upload. Prefer the browser's native text paste so the
+                      // current selection is replaced normally; providers that
+                      // expose only a path File get an explicit text insert.
+                      if (!files.length) return;
+                      const pathFiles = files.filter(isPathLikePastedFile);
+                      if (pathFiles.length) {
+                        const text = clipboard.getData("text/plain");
+                        if (!text) {
+                          event.preventDefault();
+                          const insert = pathFiles
+                            .map((file) => file.name)
+                            .join("\n");
+                          const start = event.currentTarget.selectionStart;
+                          const end = event.currentTarget.selectionEnd;
+                          updateDraft(
+                            draft.slice(0, start) + insert + draft.slice(end),
+                            sessionId,
+                          );
+                        }
+                        const realFiles = files.filter(
+                          (file) => !isPathLikePastedFile(file),
                         );
+                        if (realFiles.length) void uploadFiles(realFiles);
+                        return;
                       }
-                      const realFiles = files.filter(
-                        (file) => !isPathLikePastedFile(file),
-                      );
-                      if (realFiles.length) void uploadFiles(realFiles);
-                      return;
-                    }
-                    event.preventDefault();
-                    void uploadFiles(files);
-                  }}
-                  onChange={(event) => {
-                    updateDraft(event.target.value, sessionId);
-                  }}
-                  onCompositionStart={() => {
-                    composerComposing.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    composerComposing.current = false;
-                  }}
-                  onBlur={() => {
-                    composerComposing.current = false;
-                    composerShiftEnter.current = false;
-                  }}
-                  onKeyUp={(event) => {
-                    composerShiftEnter.current = event.shiftKey;
-                  }}
-                  onKeyDown={(event) => {
-                    composerShiftEnter.current = event.shiftKey;
-                    if (
-                      event.key !== "Enter" ||
-                      event.shiftKey ||
-                      // Touch keyboards have no Shift; Enter inserts a newline.
-                      isMobileViewport() ||
-                      composerComposing.current ||
-                      event.nativeEvent.isComposing ||
-                      event.nativeEvent.keyCode === 229
-                    ) {
-                      return;
-                    }
-                    event.preventDefault();
-                    void submit();
-                  }}
-                  placeholder={t("sendPlaceholder")}
-                  disabled={!sessionId}
-                  aria-label={t("sendPlaceholder")}
-                  aria-keyshortcuts="Shift+Enter"
-                  // Tell soft keyboards this field takes newlines; a "send"
-                  // hint makes long-press Enter send instead of breaking lines.
-                  enterKeyHint={isMobileViewport() ? "enter" : undefined}
-                />
-                <div className="composer-footer">
-                  <div className="composer-options">
-                    <div className="composer-attachment-control">
+                      event.preventDefault();
+                      void uploadFiles(files);
+                    }}
+                    onChange={(event) => {
+                      updateDraft(event.target.value, sessionId);
+                    }}
+                    onCompositionStart={() => {
+                      composerComposing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composerComposing.current = false;
+                    }}
+                    onBlur={() => {
+                      composerComposing.current = false;
+                      composerShiftEnter.current = false;
+                    }}
+                    onKeyUp={(event) => {
+                      composerShiftEnter.current = event.shiftKey;
+                    }}
+                    onKeyDown={(event) => {
+                      composerShiftEnter.current = event.shiftKey;
+                      if (
+                        event.key !== "Enter" ||
+                        event.shiftKey ||
+                        // Touch keyboards have no Shift; Enter inserts a newline.
+                        isMobileViewport() ||
+                        composerComposing.current ||
+                        event.nativeEvent.isComposing ||
+                        event.nativeEvent.keyCode === 229
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      void submit();
+                    }}
+                    placeholder={t("sendPlaceholder")}
+                    disabled={!sessionId}
+                    aria-label={t("sendPlaceholder")}
+                    aria-keyshortcuts="Shift+Enter"
+                    // Tell soft keyboards this field takes newlines; a "send"
+                    // hint makes long-press Enter send instead of breaking lines.
+                    enterKeyHint={isMobileViewport() ? "enter" : undefined}
+                  />
+                  <div className="composer-footer">
+                    <div className="composer-options">
+                      <div className="composer-attachment-control">
+                        <button
+                          type="button"
+                          className="composer-attach"
+                          aria-label={t("attachFiles")}
+                          title={
+                            uploadPercent === null
+                              ? t(uploading ? "uploading" : "attachFiles")
+                              : `${t("uploading")} ${uploadPercent}%`
+                          }
+                          disabled={
+                            Boolean(visiblePreview) ||
+                            !sessionId ||
+                            !projectId ||
+                            uploading
+                          }
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          {uploading && uploadPercent === null ? (
+                            <Loader2
+                              className="spin"
+                              size={14}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Paperclip size={14} aria-hidden="true" />
+                          )}
+                        </button>
+                        {uploading && (
+                          <span
+                            className={
+                              uploadPercent === null
+                                ? "sr-only"
+                                : "composer-upload-ring"
+                            }
+                            role="progressbar"
+                            aria-label={t("uploading")}
+                            aria-valuenow={uploadPercent ?? undefined}
+                            style={
+                              uploadPercent === null
+                                ? undefined
+                                : ({
+                                    "--upload-progress": `${uploadPercent}%`,
+                                  } as CSSProperties)
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="composer-runtime-controls">
+                        {supported.has("set_model") && (
+                          <ModelPicker
+                            language={language}
+                            runtime={runtime}
+                            modelName={composerRuntimeLabels.modelName}
+                            models={models}
+                            supported={supported}
+                            pending={modelPending}
+                            onSelect={(entry) => void selectModel(entry)}
+                            onRuntime={() => {
+                              setWorkbenchOpen(false);
+                              setPanel("settings");
+                            }}
+                          />
+                        )}
+                        {supported.has("set_thinking_level") && (
+                          <ThinkingPicker
+                            language={language}
+                            runtime={runtime}
+                            displayLevel={composerRuntimeLabels.thinkingLevel}
+                            levels={levels}
+                            supported={supported}
+                            pending={thinkingPending}
+                            onSelect={(level) =>
+                              void selectThinkingLevel(level)
+                            }
+                          />
+                        )}
+                      </div>
+                      {queueEditId && (
+                        <button
+                          type="button"
+                          className="composer-queue-editing"
+                          onClick={cancelQueueEdit}
+                          title={t("cancelQueueEdit")}
+                        >
+                          {t("editQueued")} <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="composer-controls">
                       <button
+                        // Never `submit`: an implicit form submit turns a soft
+                        // keyboard's Enter into "send" on some Android IMEs, which
+                        // makes long-press-for-newline impossible. The button and
+                        // the desktop Enter handler both call `submit()` instead.
                         type="button"
-                        className="composer-attach"
-                        aria-label={t("attachFiles")}
-                        title={
-                          uploadPercent === null
-                            ? t(uploading ? "uploading" : "attachFiles")
-                            : `${t("uploading")} ${uploadPercent}%`
+                        className={`send-button${pendingComposerAction === "stop" || (!pendingComposerAction && composerStopping) ? " composer-action-stop" : pendingComposerAction === "continue" || (!pendingComposerAction && composerContinue) ? " composer-action-continue" : ""}${pendingComposerAction ? " composer-action-pending" : ""}`}
+                        aria-label={composerActionLabel}
+                        title={composerActionLabel}
+                        disabled={!composerReady}
+                        onClick={
+                          composerStopping
+                            ? () => void abort()
+                            : () => void submit()
                         }
-                        disabled={
-                          Boolean(visiblePreview) ||
-                          !sessionId ||
-                          !projectId ||
-                          uploading
-                        }
-                        onClick={() => fileInputRef.current?.click()}
+                        aria-busy={pendingComposerAction !== null}
                       >
-                        {uploading && uploadPercent === null ? (
-                          <Loader2 className="spin" size={14} aria-hidden="true" />
+                        {pendingComposerAction ? (
+                          <span
+                            className="composer-action-progress"
+                            aria-hidden="true"
+                          >
+                            {pendingComposerAction === "stop" ? (
+                              <span className="stop-indicator" />
+                            ) : pendingComposerAction === "continue" ? (
+                              <Play size={15} aria-hidden="true" />
+                            ) : (
+                              <ArrowUp size={15} />
+                            )}
+                          </span>
+                        ) : composerStopping ? (
+                          <span className="stop-indicator" aria-hidden="true" />
+                        ) : composerContinue ? (
+                          <Play size={17} aria-hidden="true" />
                         ) : (
-                          <Paperclip size={14} aria-hidden="true" />
+                          <ArrowUp size={17} />
                         )}
                       </button>
-                      {uploading && (
-                        <span
-                          className={uploadPercent === null ? "sr-only" : "composer-upload-ring"}
-                          role="progressbar"
-                          aria-label={t("uploading")}
-                          aria-valuenow={uploadPercent ?? undefined}
-                          style={
-                            uploadPercent === null
-                              ? undefined
-                              : ({ "--upload-progress": `${uploadPercent}%` } as CSSProperties)
-                          }
-                        />
-                      )}
                     </div>
-                    <div className="composer-runtime-controls">
-                      {supported.has("set_model") && (
-                        <ModelPicker
-                          language={language}
-                          runtime={runtime}
-                          modelName={composerRuntimeLabels.modelName}
-                          models={models}
-                          supported={supported}
-                          pending={modelPending}
-                          onSelect={(entry) => void selectModel(entry)}
-                          onRuntime={() => {
-                            setWorkbenchOpen(false);
-                            setPanel("settings");
-                          }}
-                        />
-                      )}
-                      {supported.has("set_thinking_level") && (
-                        <ThinkingPicker
-                          language={language}
-                          runtime={runtime}
-                          displayLevel={composerRuntimeLabels.thinkingLevel}
-                          levels={levels}
-                          supported={supported}
-                          pending={thinkingPending}
-                          onSelect={(level) => void selectThinkingLevel(level)}
-                        />
-                      )}
-                    </div>
-                    {queueEditId && (
-                      <button
-                        type="button"
-                        className="composer-queue-editing"
-                        onClick={cancelQueueEdit}
-                        title={t("cancelQueueEdit")}
-                      >
-                        {t("editQueued")} <X size={11} />
-                      </button>
-                    )}
                   </div>
-                  <div className="composer-controls">
+                  <div
+                    className="composer-metrics slim-metrics"
+                    aria-label={footerMetrics
+                      .map((metric) => t(FOOTER_METRIC_LABELS[metric].label))
+                      .join(", ")}
+                  >
+                    <div className="slim-metrics-readouts">
+                      {footerMetrics.map((metric) => {
+                        if (metric === "work") {
+                          return (
+                            <SessionWork
+                              key={`${runClockBinding}:work`}
+                              completedMs={sessionWorkMs}
+                              running={
+                                runActive &&
+                                !loadingSession &&
+                                !connectionFailed
+                              }
+                              startedAt={
+                                nativeRunStart?.binding === runClockBinding
+                                  ? nativeRunStart.timestamp
+                                  : undefined
+                              }
+                              language={language}
+                            />
+                          );
+                        }
+                        const { label, shortLabel } =
+                          FOOTER_METRIC_LABELS[metric];
+                        const value = footerValues[metric];
+                        const name = `${t(label)}: ${value}`;
+                        const Icon = FOOTER_METRIC_ICONS[metric];
+                        return (
+                          <span
+                            className="composer-metric"
+                            key={metric}
+                            title={
+                              metric === "context" && displayContext
+                                ? `${name} (${displayContext.percent}%)`
+                                : name
+                            }
+                            aria-label={name}
+                          >
+                            {Icon && <Icon size={12} aria-hidden="true" />}
+                            {shortLabel && <span>{t(shortLabel)}</span>}
+                            <strong>{value}</strong>
+                          </span>
+                        );
+                      })}
+                    </div>
                     <button
-                      // Never `submit`: an implicit form submit turns a soft
-                      // keyboard's Enter into "send" on some Android IMEs, which
-                      // makes long-press-for-newline impossible. The button and
-                      // the desktop Enter handler both call `submit()` instead.
                       type="button"
-                      className={`send-button${pendingComposerAction === "stop" || (!pendingComposerAction && composerStopping) ? " composer-action-stop" : pendingComposerAction === "continue" || (!pendingComposerAction && composerContinue) ? " composer-action-continue" : ""}${pendingComposerAction ? " composer-action-pending" : ""}`}
-                      aria-label={composerActionLabel}
-                      title={composerActionLabel}
-                      disabled={!composerReady}
-                      onClick={
-                        composerStopping
-                          ? () => void abort()
-                          : () => void submit()
-                      }
-                      aria-busy={pendingComposerAction !== null}
+                      className="slim-metrics-more"
+                      onClick={() => {
+                        setWorkbenchOpen(false);
+                        setPanel("details");
+                      }}
                     >
-                      {pendingComposerAction ? (
-                        <span
-                          className="composer-action-progress"
-                          aria-hidden="true"
-                        >
-                          {pendingComposerAction === "stop" ? (
-                            <span className="stop-indicator" />
-                          ) : pendingComposerAction === "continue" ? (
-                            <Play size={15} aria-hidden="true" />
-                          ) : (
-                            <ArrowUp size={15} />
-                          )}
-                        </span>
-                      ) : composerStopping ? (
-                        <span className="stop-indicator" aria-hidden="true" />
-                      ) : composerContinue ? (
-                        <Play size={17} aria-hidden="true" />
-                      ) : (
-                        <ArrowUp size={17} />
-                      )}
+                      {t("details")}
                     </button>
                   </div>
                 </div>
-                <div
-                  className="composer-metrics slim-metrics"
-                  aria-label={footerMetrics
-                    .map((metric) => t(FOOTER_METRIC_LABELS[metric].label))
-                    .join(", ")}
-                >
-                  <div className="slim-metrics-readouts">
-                    {footerMetrics.map((metric) => {
-                      if (metric === "work") {
-                        return (
-                          <SessionWork
-                            key={`${runClockBinding}:work`}
-                            completedMs={sessionWorkMs}
-                            running={
-                              runActive && !loadingSession && !connectionFailed
-                            }
-                            startedAt={
-                              nativeRunStart?.binding === runClockBinding
-                                ? nativeRunStart.timestamp
-                                : undefined
-                            }
-                            language={language}
-                          />
-                        );
-                      }
-                      const { label, shortLabel } = FOOTER_METRIC_LABELS[metric];
-                      const value = footerValues[metric];
-                      const name = `${t(label)}: ${value}`;
-                      const Icon = FOOTER_METRIC_ICONS[metric];
-                      return (
-                        <span
-                          className="composer-metric"
-                          key={metric}
-                          title={
-                            metric === "context" && displayContext
-                              ? `${name} (${displayContext.percent}%)`
-                              : name
-                          }
-                          aria-label={name}
-                        >
-                          {Icon && <Icon size={12} aria-hidden="true" />}
-                          {shortLabel && <span>{t(shortLabel)}</span>}
-                          <strong>{value}</strong>
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    className="slim-metrics-more"
-                    onClick={() => {
-                      setWorkbenchOpen(false);
-                      setPanel("details");
-                    }}
-                  >
-                    {t("details")}
-                  </button>
-                </div>
-              </div>
-            </form>}
+              </form>
+            )}
           </div>
 
           {(panel || (workbenchOpen && project && actions.has("files"))) && (
@@ -8904,7 +9055,6 @@ export default function App() {
               ) : null}
             </SessionDetailsPanel>
           )}
-
         </main>
       </section>
     </div>
@@ -9776,45 +9926,61 @@ function ToolRowView({
       />
     );
   const resultKind = toolResultSummaryKind(row.name);
-  const resultMetadata = row.status === "done" && resultKind
-    ? toolResultMetadata(row.name, resultKind, row.result)
-    : undefined;
+  const resultMetadata =
+    row.status === "done" && resultKind
+      ? toolResultMetadata(row.name, resultKind, row.result)
+      : undefined;
   const formatMetadata = (metadata: NonNullable<typeof resultMetadata>) => {
     if (metadata.key === "toolHttpStatus")
       return translate(language, metadata.key, { code: metadata.code });
-    const key = metadata.count !== 1
-      ? metadata.key
-      : metadata.key === "toolEntryCount" ? "toolSingleEntry" : "toolSingleMatch";
+    const key =
+      metadata.count !== 1
+        ? metadata.key
+        : metadata.key === "toolEntryCount"
+          ? "toolSingleEntry"
+          : "toolSingleMatch";
     return translate(language, key, { count: metadata.count });
   };
   const extension = extensionToolPresentation(row.name);
-  const resultRecord = row.result && typeof row.result === "object" && !Array.isArray(row.result)
-    ? row.result as Record<string, unknown>
-    : undefined;
+  const resultRecord =
+    row.result && typeof row.result === "object" && !Array.isArray(row.result)
+      ? (row.result as Record<string, unknown>)
+      : undefined;
   const envelope = Array.isArray(resultRecord?.content);
-  const resultDetails = extension?.group && envelope ? resultRecord?.details : undefined;
-  const resultText = (
+  const resultDetails =
+    extension?.group && envelope ? resultRecord?.details : undefined;
+  const resultText =
     resultKind || (extension && envelope)
       ? readOutput(row.result)
       : typeof row.result === "string"
         ? row.result
         : extension && row.result != null && !row.images?.length
           ? safeJson(row.result)
-          : null
-  );
+          : null;
   const formattedJson = resultText ? formattedToolJson(resultText) : undefined;
   const isRead = fileToolKind(row.name) === "read";
   const readResultText =
     isRead && row.status !== "error" ? readOutput(row.result) : null;
   const readPath = isRead ? pathOfArgs(row.args) : "";
-  const toolName = row.name.trim().toLowerCase().replace(/^functions\./, "");
-  const grep = row.status === "done" && (toolName === "grep" || toolName === "rg") && resultText && !formattedJson
-    ? parseGrepOutput(resultText)
-    : null;
-  const grepPattern = grep && row.args && typeof row.args === "object" && "pattern" in row.args
-    ? row.args.pattern
-    : undefined;
-  const readRange = readResultText && toolName === "read" ? nativeReadRange(row.args, readResultText) : undefined;
+  const toolName = row.name
+    .trim()
+    .toLowerCase()
+    .replace(/^functions\./, "");
+  const grep =
+    row.status === "done" &&
+    (toolName === "grep" || toolName === "rg") &&
+    resultText &&
+    !formattedJson
+      ? parseGrepOutput(resultText)
+      : null;
+  const grepPattern =
+    grep && row.args && typeof row.args === "object" && "pattern" in row.args
+      ? row.args.pattern
+      : undefined;
+  const readRange =
+    readResultText && toolName === "read"
+      ? nativeReadRange(row.args, readResultText)
+      : undefined;
   const showReadImages =
     isRead && row.status !== "error" && !!row.images?.length;
   const filename = readPath.split(/[\\/]/).pop();
@@ -9826,8 +9992,14 @@ function ToolRowView({
     />
   ));
   const summary = toolSummary(row.name, row.args, row.status, language);
-  const outputHeading = (resultKind === "search" ? "toolMatches" : resultKind === "directory" ? "toolDirectoryContents" : resultKind === "page" ? "toolPageExcerpt" : undefined) ??
-    (formattedJson ? "toolStructuredOutput" : "output");
+  const outputHeading =
+    (resultKind === "search"
+      ? "toolMatches"
+      : resultKind === "directory"
+        ? "toolDirectoryContents"
+        : resultKind === "page"
+          ? "toolPageExcerpt"
+          : undefined) ?? (formattedJson ? "toolStructuredOutput" : "output");
   return (
     <>
       <ToolDisclosure
@@ -9844,40 +10016,55 @@ function ToolRowView({
         }
       >
         <div className="tool-detail">
-          {!showReadImages && (
-            readResultText !== null ? (
-              <ReadCode path={readPath} text={readResultText} range={readRange} language={language} />
+          {!showReadImages &&
+            (readResultText !== null ? (
+              <ReadCode
+                path={readPath}
+                text={readResultText}
+                range={readRange}
+                language={language}
+              />
             ) : (
               <ToolOutputPane title={t(outputHeading)}>
                 {resultText !== null && resultText.trim() ? (
                   grep ? (
-                    <GrepResult result={grep} query={typeof grepPattern === "string" ? grepPattern : ""} />
+                    <GrepResult
+                      result={grep}
+                      query={typeof grepPattern === "string" ? grepPattern : ""}
+                    />
                   ) : formattedJson && extension ? (
-                    <StructuredToolResult text={formattedJson} language={language} />
+                    <StructuredToolResult
+                      text={formattedJson}
+                      language={language}
+                    />
                   ) : !formattedJson && isMarkdownText(resultText) ? (
                     <MarkdownBody text={resultText} language={language} />
                   ) : (
-                    <pre className="tool-result-pre">{formattedJson ?? resultText}</pre>
+                    <pre className="tool-result-pre">
+                      {formattedJson ?? resultText}
+                    </pre>
                   )
-                ) : resultText === null && row.result !== undefined &&
-                    (!extension || !envelope || (!row.images?.length && resultDetails == null)) ? (
+                ) : resultText === null &&
+                  row.result !== undefined &&
+                  (!extension ||
+                    !envelope ||
+                    (!row.images?.length && resultDetails == null)) ? (
                   <pre>{safeJson(row.result)}</pre>
-                ) : !images?.length && (
-                  <pre className="muted">{t("noOutput")}</pre>
+                ) : (
+                  !images?.length && (
+                    <pre className="muted">{t("noOutput")}</pre>
+                  )
                 )}
                 {images}
               </ToolOutputPane>
-            )
-          )}
+            ))}
           {resultDetails != null && (
             <ToolDetailDisclosure label={t("toolResultDetails")}>
               <pre className="tool-arguments">{safeJson(resultDetails)}</pre>
             </ToolDetailDisclosure>
           )}
           {row.args !== undefined && (
-            <ToolDetailDisclosure
-              label={t("toolCallArguments")}
-            >
+            <ToolDetailDisclosure label={t("toolCallArguments")}>
               <pre className="tool-arguments">{safeJson(row.args)}</pre>
             </ToolDetailDisclosure>
           )}
@@ -10074,9 +10261,7 @@ function GroupedToolCard({
   const t = (key: MessageKey, values?: Record<string, string | number>) =>
     translate(language, key, values);
   const all = [row, ...members];
-  const command = isShellTool(row.name)
-    ? shellCommand(row.args).command
-    : "";
+  const command = isShellTool(row.name) ? shellCommand(row.args).command : "";
   const secondary =
     groupedExtensionSummary(all, language) ||
     (command
@@ -10417,7 +10602,8 @@ function ShellCard({
   const t = (key: MessageKey) => translate(language, key);
   const { command, description, meta } = shellCommand(row.args);
   const { output, exitCode, stderr } = shellResult(row.result);
-  const testFailure = row.status === "error" ? playwrightFailure(output) : undefined;
+  const testFailure =
+    row.status === "error" ? playwrightFailure(output) : undefined;
   const metaParts = [
     meta,
     exitCode === undefined ? "" : "exit " + exitCode,
@@ -10448,9 +10634,15 @@ function ShellCard({
       language={language}
       target={command || row.name}
       targetClassName="shell-command"
-      meta={testFailure
-        ? translate(language, "shellTestsFailed", { count: testFailure.count })
-        : exitCode !== undefined && exitCode !== 0 ? `exit ${exitCode}` : undefined}
+      meta={
+        testFailure
+          ? translate(language, "shellTestsFailed", {
+              count: testFailure.count,
+            })
+          : exitCode !== undefined && exitCode !== 0
+            ? `exit ${exitCode}`
+            : undefined
+      }
       timing={
         row.timing && <ToolElapsed timing={row.timing} language={language} />
       }
@@ -10469,16 +10661,26 @@ function ShellCard({
               <button
                 type="button"
                 className="shell-copy"
-                aria-label={t(copied ? "copied" : copyFailed ? "copyFailed" : "copyCommand")}
-                title={t(copied ? "copied" : copyFailed ? "copyFailed" : "copyCommand")}
+                aria-label={t(
+                  copied ? "copied" : copyFailed ? "copyFailed" : "copyCommand",
+                )}
+                title={t(
+                  copied ? "copied" : copyFailed ? "copyFailed" : "copyCommand",
+                )}
                 onClick={() => void copyCommand()}
               >
-                {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                {copied ? (
+                  <Check size={12} aria-hidden="true" />
+                ) : (
+                  <Copy size={12} aria-hidden="true" />
+                )}
               </button>
             )}
             {(description || metaParts.length > 0) && (
               <div className="shell-command-context">
-                {description && <span className="shell-description">{description}</span>}
+                {description && (
+                  <span className="shell-description">{description}</span>
+                )}
                 {metaParts.length > 0 && (
                   <span className="shell-meta">{metaParts.join(" · ")}</span>
                 )}
@@ -10489,7 +10691,10 @@ function ShellCard({
             {testFailure ? (
               <>
                 <ShellTestFailure result={testFailure} language={language} />
-                <ToolDetailDisclosure label={t("shellTerminalOutput")} className="shell-full-output">
+                <ToolDetailDisclosure
+                  label={t("shellTerminalOutput")}
+                  className="shell-full-output"
+                >
                   <pre className="shell-output">{output}</pre>
                 </ToolDetailDisclosure>
               </>
@@ -10497,7 +10702,13 @@ function ShellCard({
               <pre className="shell-output">{output}</pre>
             ) : (
               <pre className="shell-empty muted">
-                {t(row.status === "pending" ? "toolWaitingToStart" : row.status === "running" ? "toolWaitingForOutput" : "noOutput")}
+                {t(
+                  row.status === "pending"
+                    ? "toolWaitingToStart"
+                    : row.status === "running"
+                      ? "toolWaitingForOutput"
+                      : "noOutput",
+                )}
               </pre>
             )}
           </div>
