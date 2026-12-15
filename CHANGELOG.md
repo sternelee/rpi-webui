@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Slash-palette support for extension commands (`get_commands` /
+  `execute_command` passthrough) and native skills (`GET /sessions/{id}/skills`
+  plus `/skill:<name>` prompt invocation).
+
 - Initial standalone fork of `rpi-web` without the Android client.
 - Native catalog mode enabled by default (`nativeCatalog: true`): projects and
   unregistered CLI sessions are discovered directly from the native session

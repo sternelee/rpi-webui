@@ -2876,6 +2876,52 @@ export default function App() {
     "starting",
     "awaiting_input",
   ].includes(activeSession?.status ?? "");
+  const [extensionCommands, setExtensionCommands] = useState<SlashCommand[]>(
+    [],
+  );
+
+  useEffect(() => {
+    if (!sessionId || !liveReady) {
+      setExtensionCommands([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.allSettled([
+      api.slashCommands(sessionId),
+      api.skills(sessionId),
+    ]).then(([commandsResult, skillsResult]) => {
+      if (cancelled) return;
+      const builtins = new Set([
+        "/model", "/thinking", "/tools", "/compact", "/continue",
+        "/abort", "/new", "/help",
+      ]);
+      const ext =
+        commandsResult.status === "fulfilled"
+          ? (commandsResult.value.commands ?? [])
+              .filter((entry) => entry.name && !builtins.has(`/${entry.name}`))
+              .map((entry) => ({
+                name: `/${entry.name}`,
+                usage: `/${entry.name} [args]`,
+                hint: entry.description || "Extension command",
+                enabled: true,
+              }))
+          : [];
+      const skills =
+        skillsResult.status === "fulfilled"
+          ? (skillsResult.value.skills ?? []).map((skill) => ({
+              name: skill.command,
+              usage: `${skill.command} [instructions]`,
+              hint: skill.description || `Skill: ${skill.name}`,
+              enabled: true,
+            }))
+          : [];
+      setExtensionCommands([...ext, ...skills]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, liveReady]);
+
   const slashCommands = useMemo<SlashCommand[]>(() => {
     return [
       {
@@ -2926,8 +2972,9 @@ export default function App() {
         hint: t("slashHelp"),
         enabled: true,
       },
+      ...extensionCommands,
     ];
-  }, [supported, t]);
+  }, [supported, canStopRun, extensionCommands, t]);
 
   const slashMatches = useMemo(() => {
     const query = draft.trim().toLowerCase();
@@ -5256,6 +5303,29 @@ export default function App() {
         note(`Thinking level → ${level}`);
         return;
       }
+      if (name.startsWith("/skill:")) {
+        updateDraft(arg ? `/skill:${name.slice(7)} ${arg}` : `${name} `);
+        note(language === "zh" ? `已填入 ${name}，补充说明后回车发送（或直接回车调用）。` : `${name} placed in the composer. Add instructions or press Enter to invoke.`);
+        return;
+      }
+      if (extensionCommands.some((command) => command.name === name)) {
+        const result = await api.executeSlashCommand(targetSession, name.slice(1), arg);
+        if (navigation !== navigationRevision.current) return;
+        let text: string;
+        if (typeof result === "string") {
+          text = result;
+        } else if (result && typeof result === "object") {
+          const record = result as Record<string, unknown>;
+          const candidate = record.markdown ?? record.message ?? record.text ?? record.output;
+          text = typeof candidate === "string"
+            ? candidate
+            : JSON.stringify(result, null, 2);
+        } else {
+          text = String(result ?? "(ok)");
+        }
+        note(`${name}${arg ? ` ${arg}` : ""}\n${text}`);
+        return;
+      }
       note(`Unknown command ${name}. Try /help.`);
     } catch (cause) {
       if (!draftBySession.current.get(targetSession))
@@ -5475,7 +5545,10 @@ export default function App() {
       // unknown first word (for example a "/path/to/file" question) is not a
       // command and is sent as a normal prompt, like the terminal UI does.
       const firstToken = message.split(/\s+/, 1)[0] ?? "";
-      if (slashCommands.some((command) => command.name === firstToken)) {
+      if (
+        !firstToken.startsWith("/skill:") &&
+        slashCommands.some((command) => command.name === firstToken)
+      ) {
         void runSlash(message);
         return;
       }
@@ -8603,7 +8676,9 @@ export default function App() {
                         onClick={() => void runSlash(command.name)}
                       >
                         <code>{command.usage}</code>
-                        <span className="muted">{command.hint}</span>
+                        <span className="muted" title={command.hint}>
+                          {command.hint}
+                        </span>
                       </button>
                     ))}
                   </div>

@@ -140,6 +140,21 @@ pub(super) async fn open_session(
     HttpReply(service::open_session(&state.backend, id).await.into_reply()).into_response()
 }
 
+pub(super) async fn list_session_skills(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> axum::response::Response {
+    let skills = rpi_extcore::service::list_available_skills(&state.backend, &id).await;
+    HttpReply(
+        rpi_extcore::reply::ServiceReply {
+            kind: rpi_extcore::reply::ReplyKind::Success,
+            value: serde_json::json!({"skills": skills}),
+        }
+        .into_reply(),
+    )
+    .into_response()
+}
+
 pub(super) async fn list_sessions(
     State(state): State<AppState>,
     Query(query): Query<SessionListQuery>,
@@ -260,6 +275,10 @@ pub(super) fn routes() -> axum::Router<AppState> {
         .route(
             "/api/v1/sessions/{id}",
             axum::routing::get(get_session).delete(delete_session),
+        )
+        .route(
+            "/api/v1/sessions/{id}/skills",
+            axum::routing::get(list_session_skills),
         )
         .route(
             "/api/v1/sessions/{id}/open",

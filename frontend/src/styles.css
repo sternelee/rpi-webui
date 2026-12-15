@@ -4267,9 +4267,10 @@ details[open] > summary:before {
 }
 .slash-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: flex-start;
   gap: 10px;
+  min-width: 0;
   padding: 7px 10px;
   border: none;
   border-radius: 8px;
@@ -4289,11 +4290,17 @@ details[open] > summary:before {
   opacity: 0.45;
 }
 .slash-item code {
+  flex-shrink: 0;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--blue-text);
 }
 .slash-item .muted {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 11px;
 }
 

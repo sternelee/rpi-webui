@@ -1354,6 +1354,25 @@ export const api = {
     params: { afterSeq?: number; beforeSeq?: number; limit?: number } = {},
     signal?: AbortSignal,
   ) => commandData<HistoryResponse>(id, "get_history", params, signal),
+  skills: (id: string, signal?: AbortSignal) =>
+    request<{ skills: Array<{ name: string; description?: string; command: string }> }>(
+      `/sessions/${id}/skills`,
+      { signal },
+    ),
+  slashCommands: (id: string, signal?: AbortSignal) =>
+    commandData<{ commands: Array<{ name: string; description?: string }> }>(
+      id,
+      "get_commands",
+      {},
+      signal,
+    ),
+  executeSlashCommand: (
+    id: string,
+    name: string,
+    args: string,
+    signal?: AbortSignal,
+  ) =>
+    commandData<unknown>(id, "execute_command", { name, arguments: args }, signal),
   authStatus: (id: string, signal?: AbortSignal) =>
     commandData<{ providers: AuthProviderStatus[] }>(
       id,

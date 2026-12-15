@@ -1,6 +1,6 @@
 //! Resolve local resources against the admitted session's canonical project.
 mod skills;
-pub use skills::{local_hidden_skills, LoadedSkillSource};
+pub use skills::{list_available_skills, local_hidden_skills, LoadedSkillSource};
 
 use super::{session_project, Service};
 use std::{

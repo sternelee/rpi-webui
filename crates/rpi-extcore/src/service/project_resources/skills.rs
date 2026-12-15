@@ -163,7 +163,7 @@ impl LoadedSkillSource {
 struct Header {
     name: Option<String>,
     description: String,
-    #[serde(rename = "disable-model-invocation")]
+    #[serde(rename = "disable-model-invocation", default)]
     hidden: bool,
 }
 
@@ -180,6 +180,98 @@ fn parse_header(yaml: &str) -> Option<Header> {
     }
     let quoted = format!("description: {}", serde_json::to_string(value).ok()?);
     yaml_serde::from_str(&yaml.replacen(line, &quoted, 1)).ok()
+}
+
+/// List invocable skills for the slash palette, mirroring the native
+/// `/skill:<name>` command surface. Hidden skills are never advertised.
+pub async fn list_available_skills(state: &Service, id: &str) -> Vec<serde_json::Value> {
+    if state.native_startup.no_skills {
+        return Vec::new();
+    }
+    let Some((root, allowed)) = owned_project(state, id).await else {
+        return Vec::new();
+    };
+    let agent = (!state.native_startup.project_only)
+        .then(native_agent_dir)
+        .flatten();
+    let explicit = state.native_startup.skills.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for dir in skill_roots(&root, allowed, agent, &explicit) {
+            collect_skill_dir(&dir, &mut seen, &mut out);
+        }
+        out.sort_by(|a, b| {
+            a["name"]
+                .as_str()
+                .unwrap_or_default()
+                .cmp(b["name"].as_str().unwrap_or_default())
+        });
+        out
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn collect_skill_dir(root: &Path, seen: &mut HashSet<String>, out: &mut Vec<serde_json::Value>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten().take(640) {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let file = path.join("SKILL.md");
+        let Some(handle) = regular_file(&file) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if handle.take(16 * 1024).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        let prefix = String::from_utf8_lossy(&bytes)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let Some((yaml, _)) = prefix
+            .strip_prefix("---\n")
+            .and_then(|s| s.split_once("\n---"))
+        else {
+            continue;
+        };
+        let Some(header) = parse_header(yaml) else {
+            continue;
+        };
+        if header.hidden {
+            continue;
+        }
+        let name = header
+            .name
+            .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let Some(name) = name.filter(|n| is_valid_skill_name(n)) else {
+            continue;
+        };
+        if seen.insert(name.clone()) {
+            out.push(serde_json::json!({
+                "name": name,
+                "description": header.description,
+                "command": format!("/skill:{name}"),
+            }));
+        }
+    }
+}
+
+fn is_valid_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 #[cfg(test)]

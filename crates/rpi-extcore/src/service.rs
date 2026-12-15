@@ -28,7 +28,8 @@ mod project_resources;
 mod retirement;
 mod saved_sessions;
 pub use project_resources::{
-    local_hidden_skills, local_session_resource_dir, native_agent_dir, LoadedSkillSource,
+    list_available_skills, local_hidden_skills, local_session_resource_dir, native_agent_dir,
+    LoadedSkillSource,
 };
 pub use saved_sessions::{
     import_into_project, import_saved_session, list_local_catalog, list_saved_sessions,
