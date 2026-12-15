@@ -85,6 +85,22 @@ changed:
 
 Set `"nativeCatalog": false` to fall back to registry-only listing.
 
+### Choosing `sessionDir`
+
+Keep `sessionDir` in the **rpi global config directory** (`~/.rpi/agent/settings.json`)
+so the CLI and every Web client read and write the exact same transcripts:
+
+```json
+{
+  "sessionDir": "/Users/<you>/.rpi/sessions"
+}
+```
+
+When `sessionDir` is omitted from `webui.json`, `rpi-webui` already resolves it
+from `settings.json` under `$RPI_CODING_AGENT_DIR` (default `~/.rpi/agent`).
+If neither specifies a directory, it falls back to `<project>/.rpi/sessions`;
+pointing it at a global directory avoids scattering session files per project.
+
 ## Dependency note
 
 `Cargo.toml` currently points at the sibling checkout:

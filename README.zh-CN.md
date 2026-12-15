@@ -62,6 +62,18 @@ RUSTFLAGS="-C strip=none" rpi install --path . --force
 
 设为 `"nativeCatalog": false` 可退回仅读注册表的模式。
 
+### 关于 `sessionDir`
+
+建议把会话目录统一配置在 **rpi 全局配置目录**（`~/.rpi/agent/settings.json`）中，确保 CLI 和所有 Web 客户端读写同一批会话文件：
+
+```json
+{
+  "sessionDir": "/Users/<你>/.rpi/sessions"
+}
+```
+
+如果 `webui.json` 里没写 `sessionDir`，`rpi-webui` 会自动读取 `$RPI_CODING_AGENT_DIR`（默认 `~/.rpi/agent`）下 `settings.json` 里的配置。若两处都未指定，则回退到 `<项目目录>/.rpi/sessions`；配置为全局目录可以避免在各项目下散落会话文件。
+
 ## 依赖说明
 
 `Cargo.toml` 当前通过相对路径引用旁边的 monorepo：
