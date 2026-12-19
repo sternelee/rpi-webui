@@ -12,7 +12,7 @@ import "./markdown.css";
 import "./conversation-timeline.css";
 import "./history-window.css";
 import "./transcript-activity.css";
-import "./ui-align.css";
+import "./freehand.css";
 installTouchFocusReset();
 
 // Track input modality so focus rings appear for keyboard navigation only,

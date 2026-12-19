@@ -125,6 +125,7 @@ import {
 } from "./sessionAutoArchive";
 import { ResourcePanel } from "./ResourcePanel";
 import { useTheme } from "./useTheme";
+import { usePacedText } from "./usePacedText";
 import { useComposerRuntimeLabels } from "./useComposerRuntimeLabels";
 import { useHistoricalMessages } from "./useHistoricalMessages";
 import { AskCard } from "./AskCard";
@@ -1480,9 +1481,9 @@ export default function App() {
     if (!input || CSS.supports("field-sizing: content")) return;
     const maxHeight = window.matchMedia("(max-width: 767px)").matches
       ? Math.min(220, window.innerHeight * 0.26)
-      : 260;
+      : Math.max(160, window.innerHeight * 0.4);
     input.style.height = "auto";
-    input.style.height = `${Math.min(maxHeight, Math.max(44, input.scrollHeight))}px`;
+    input.style.height = `${Math.min(maxHeight, Math.max(42, input.scrollHeight))}px`;
   }, [draft, sessionId]);
   function updateDraft(
     value: string,
@@ -2892,8 +2893,14 @@ export default function App() {
     ]).then(([commandsResult, skillsResult]) => {
       if (cancelled) return;
       const builtins = new Set([
-        "/model", "/thinking", "/tools", "/compact", "/continue",
-        "/abort", "/new", "/help",
+        "/model",
+        "/thinking",
+        "/tools",
+        "/compact",
+        "/continue",
+        "/abort",
+        "/new",
+        "/help",
       ]);
       const ext =
         commandsResult.status === "fulfilled"
@@ -5305,21 +5312,31 @@ export default function App() {
       }
       if (name.startsWith("/skill:")) {
         updateDraft(arg ? `/skill:${name.slice(7)} ${arg}` : `${name} `);
-        note(language === "zh" ? `已填入 ${name}，补充说明后回车发送（或直接回车调用）。` : `${name} placed in the composer. Add instructions or press Enter to invoke.`);
+        note(
+          language === "zh"
+            ? `已填入 ${name}，补充说明后回车发送（或直接回车调用）。`
+            : `${name} placed in the composer. Add instructions or press Enter to invoke.`,
+        );
         return;
       }
       if (extensionCommands.some((command) => command.name === name)) {
-        const result = await api.executeSlashCommand(targetSession, name.slice(1), arg);
+        const result = await api.executeSlashCommand(
+          targetSession,
+          name.slice(1),
+          arg,
+        );
         if (navigation !== navigationRevision.current) return;
         let text: string;
         if (typeof result === "string") {
           text = result;
         } else if (result && typeof result === "object") {
           const record = result as Record<string, unknown>;
-          const candidate = record.markdown ?? record.message ?? record.text ?? record.output;
-          text = typeof candidate === "string"
-            ? candidate
-            : JSON.stringify(result, null, 2);
+          const candidate =
+            record.markdown ?? record.message ?? record.text ?? record.output;
+          text =
+            typeof candidate === "string"
+              ? candidate
+              : JSON.stringify(result, null, 2);
         } else {
           text = String(result ?? "(ok)");
         }
@@ -7267,6 +7284,7 @@ export default function App() {
         <Modal
           language={language}
           title={language === "zh" ? "设置" : "Settings"}
+          className="settings-window"
           onClose={() => setSettingsOpen(false)}
         >
           <div className="project-form workspace-preferences">
@@ -8902,6 +8920,15 @@ export default function App() {
                             models={models}
                             supported={supported}
                             pending={modelPending}
+                            levels={
+                              supported.has("set_thinking_level") ? levels : []
+                            }
+                            thinkingDisabled={thinkingPending}
+                            onSelectLevel={
+                              supported.has("set_thinking_level")
+                                ? (level) => void selectThinkingLevel(level)
+                                : undefined
+                            }
                             onSelect={(entry) => void selectModel(entry)}
                             onRuntime={() => {
                               setWorkbenchOpen(false);
@@ -9422,6 +9449,8 @@ function Dropdown({
   className,
   disabled = false,
   align = "start",
+  minWidth = 224,
+  panelClassName,
   trigger,
   children,
 }: {
@@ -9429,13 +9458,22 @@ function Dropdown({
   className?: string;
   disabled?: boolean;
   align?: "start" | "end";
+  /** Popover width floor: wider panels (model picker, effort segments) keep
+   *  one stable geometry like Freehand's `.pop.models`. */
+  minWidth?: number;
+  panelClassName?: string;
   trigger: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement | null>(null);
   const popover = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 220 });
+  const [position, setPosition] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+  }>({ top: 0, left: 0, width: 220 });
   useEffect(() => {
     if (!open) return;
     const closeOnPointer = (event: PointerEvent) => {
@@ -9465,30 +9503,53 @@ function Dropdown({
       const box = anchor.current?.getBoundingClientRect();
       const menu = popover.current;
       if (!box || !menu) return;
-      const width = Math.max(box.width, 224);
-      const height = menu.getBoundingClientRect().height;
+      const width = Math.min(
+        Math.max(box.width, minWidth),
+        Math.max(160, window.innerWidth - 16),
+      );
+      // offsetHeight ignores the entry animation's scale, so the flipped
+      // panel lands cleanly above its trigger instead of over the composer.
+      const height = menu.offsetHeight;
       const viewportBottom = window.innerHeight - 8;
       const below = box.bottom + 6;
-      const top =
-        below + height <= viewportBottom
-          ? below
-          : Math.max(8, box.top - height - 6);
+      const fitsBelow = below + height <= viewportBottom;
+      const fitsAbove = box.top - height - 6 >= 8;
       const left = align === "end" ? box.right - width : box.left;
-      setPosition({
-        top: Math.min(top, Math.max(8, viewportBottom - height)),
-        left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
-        width,
-      });
+      const nextLeft = Math.max(
+        8,
+        Math.min(left, window.innerWidth - width - 8),
+      );
+      if (fitsBelow || !fitsAbove) {
+        setPosition({
+          top: Math.min(below, Math.max(8, viewportBottom - height)),
+          bottom: undefined,
+          left: nextLeft,
+          width,
+        });
+      } else {
+        // Anchor by the bottom edge so filtering the list keeps the panel
+        // sitting just above the chip (Freehand's `.pop.models`).
+        setPosition({
+          top: undefined,
+          bottom: window.innerHeight - box.top + 6,
+          left: nextLeft,
+          width,
+        });
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [align, open]);
+  }, [align, open, minWidth]);
   function toggle() {
     if (!open && anchor.current) {
       const box = anchor.current.getBoundingClientRect();
-      const width = Math.max(box.width, 224);
+      const width = Math.min(
+        Math.max(box.width, minWidth),
+        Math.max(160, window.innerWidth - 16),
+      );
       const left = align === "end" ? box.right - width : box.left;
       setPosition({
         top: Math.max(8, Math.min(box.bottom + 6, window.innerHeight - 220)),
+        bottom: undefined,
         left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
         width,
       });
@@ -9513,7 +9574,7 @@ function Dropdown({
         createPortal(
           <div
             ref={popover}
-            className="dropdown-popover"
+            className={`dropdown-popover${panelClassName ? ` ${panelClassName}` : ""}`}
             role="listbox"
             aria-label={label}
             onClick={(event) => {
@@ -9524,6 +9585,7 @@ function Dropdown({
             style={{
               position: "fixed",
               top: position.top,
+              bottom: position.bottom,
               left: position.left,
               width: position.width,
             }}
@@ -9536,46 +9598,104 @@ function Dropdown({
   );
 }
 
-function ModelPicker({
+/**
+ * Freehand's model panel: a filled search field, models grouped by provider
+ * with the current pick checked in green and its source right-aligned, then
+ * the reasoning-effort segmented control at the foot.
+ */
+function ModelPickerPanel({
   language,
-  runtime,
-  modelName,
   models,
-  supported,
-  pending,
-  className = "composer-model",
-  icon,
+  currentKey,
   onSelect,
   onRuntime,
+  levels,
+  currentLevel,
+  thinkingDisabled,
+  onSelectLevel,
 }: {
   language: Language;
-  runtime: RuntimeState | null;
-  modelName?: string;
   models: ModelDescriptor[];
-  supported: Set<string>;
-  pending: boolean;
-  className?: string;
-  icon?: ReactNode;
+  currentKey: string;
   onSelect: (model: ModelDescriptor) => void;
   onRuntime?: () => void;
+  levels?: string[];
+  currentLevel?: string | null;
+  thinkingDisabled?: boolean;
+  onSelectLevel?: (level: string) => void;
 }) {
   const t = (key: MessageKey) => translate(language, key);
-  const currentKey = runtime?.modelId
-    ? modelKey({ id: runtime.modelId, provider: runtime.provider })
-    : "";
+  const zh = language === "zh";
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const groups = groupModels(models)
+    .map(([provider, entries]) => {
+      const matched = q
+        ? entries.filter((entry) =>
+            `${entry.name} ${entry.id} ${entry.provider}`
+              .toLowerCase()
+              .includes(q),
+          )
+        : entries;
+      return [provider, matched] as const;
+    })
+    .filter(([, entries]) => entries.length > 0);
+  const efforts = onSelectLevel && levels && levels.length > 0 ? levels : null;
+  const searchLabel = zh ? "搜索模型或服务商" : "Search models or providers";
   return (
-    <Dropdown
-      label={t("chooseModel")}
-      className={className}
-      disabled={!supported.has("set_model") || pending || models.length === 0}
-      trigger={
-        <>
-          {icon}
-          <span>{modelName ?? t("model")}</span>
-          <ChevronDown size={11} />
-        </>
-      }
-    >
+    <div className="fh-model-panel">
+      <label className="fh-model-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={searchLabel}
+          aria-label={searchLabel}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <div className="fh-model-list">
+        {groups.length === 0 ? (
+          <p className="dropdown-empty muted">
+            {q ? (zh ? "没有匹配的模型" : "No models match") : t("noModels")}
+          </p>
+        ) : (
+          groups.map(([provider, entries]) => (
+            <div className="dropdown-group" key={provider}>
+              <div className="dropdown-group-label">{provider}</div>
+              {entries.map((entry) => {
+                const key = modelKey(entry);
+                const selected = key === currentKey;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className="dropdown-item fh-model-row"
+                    onClick={() => onSelect(entry)}
+                  >
+                    <span className="fh-model-row-name">{entry.name}</span>
+                    {selected && (
+                      <Check
+                        size={14}
+                        className="fh-model-row-check"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="fh-model-row-source">
+                      {entry.provider}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))
+        )}
+      </div>
       {onRuntime && (
         <button
           type="button"
@@ -9590,35 +9710,107 @@ function ModelPicker({
             {t("runtimeSettings")}
           </span>
           <span className="slim-model-runtime-hint">
-            {language === "zh" ? "默认模型与工具" : "Defaults & tools"}
+            {zh ? "默认模型与工具" : "Defaults & tools"}
           </span>
         </button>
       )}
-      {models.length === 0 ? (
-        <p className="dropdown-empty muted">{t("noModels")}</p>
-      ) : (
-        groupModels(models).map(([provider, entries]) => (
-          <div className="dropdown-group" key={provider}>
-            <div className="dropdown-group-label">{provider}</div>
-            {entries.map((entry) => {
-              const key = modelKey(entry);
-              const selected = key === currentKey;
+      {efforts && (
+        <div className="fh-efforts">
+          <span className="fh-efforts-label">
+            {zh ? "思考深度" : "Reasoning effort"}
+          </span>
+          <div
+            className="fh-seg"
+            role="group"
+            aria-label={zh ? "思考深度" : "Reasoning effort"}
+          >
+            {efforts.map((level) => {
+              const selected = level === currentLevel;
               return (
                 <button
-                  key={key}
+                  key={level}
+                  type="button"
                   role="option"
                   aria-selected={selected}
-                  className="dropdown-item"
-                  onClick={() => onSelect(entry)}
+                  disabled={thinkingDisabled}
+                  className={`fh-seg-option${selected ? " on" : ""}`}
+                  onClick={() => onSelectLevel?.(level)}
                 >
-                  <span>{entry.name}</span>
-                  {selected && <Check size={13} />}
+                  {valueLabel(language, level)}
                 </button>
               );
             })}
           </div>
-        ))
+        </div>
       )}
+    </div>
+  );
+}
+
+function ModelPicker({
+  language,
+  runtime,
+  modelName,
+  models,
+  supported,
+  pending,
+  className = "composer-model",
+  icon,
+  levels,
+  onSelectLevel,
+  thinkingDisabled = false,
+  onSelect,
+  onRuntime,
+}: {
+  language: Language;
+  runtime: RuntimeState | null;
+  modelName?: string;
+  models: ModelDescriptor[];
+  supported: Set<string>;
+  pending: boolean;
+  className?: string;
+  icon?: ReactNode;
+  /** Effort levels for this model; renders Freehand's segmented control. */
+  levels?: string[];
+  onSelectLevel?: (level: string) => void;
+  thinkingDisabled?: boolean;
+  onSelect: (model: ModelDescriptor) => void;
+  onRuntime?: () => void;
+}) {
+  const t = (key: MessageKey) => translate(language, key);
+  const currentKey = runtime?.modelId
+    ? modelKey({ id: runtime.modelId, provider: runtime.provider })
+    : "";
+  const currentLevel = normalizeLevel(runtime?.thinkingLevel);
+  return (
+    <Dropdown
+      label={t("chooseModel")}
+      className={className}
+      disabled={!supported.has("set_model") || pending || models.length === 0}
+      minWidth={412}
+      panelClassName="fh-model-popover"
+      trigger={
+        <>
+          {icon}
+          <span className="fh-model-name">{modelName ?? t("model")}</span>
+          {modelName && runtime?.provider ? (
+            <span className="fh-model-source">{runtime.provider}</span>
+          ) : null}
+          <ChevronDown size={11} />
+        </>
+      }
+    >
+      <ModelPickerPanel
+        language={language}
+        models={models}
+        currentKey={currentKey}
+        onSelect={onSelect}
+        onRuntime={onRuntime}
+        levels={levels}
+        currentLevel={currentLevel}
+        thinkingDisabled={thinkingDisabled}
+        onSelectLevel={onSelectLevel}
+      />
     </Dropdown>
   );
 }
@@ -9647,6 +9839,7 @@ function ThinkingPicker({
   const t = (key: MessageKey) => translate(language, key);
   const current = normalizeLevel(runtime?.thinkingLevel);
   const labelLevel = normalizeLevel(displayLevel);
+  const zh = language === "zh";
   return (
     <Dropdown
       label={t("chooseThinking")}
@@ -9654,6 +9847,8 @@ function ThinkingPicker({
       disabled={
         !supported.has("set_thinking_level") || pending || levels.length === 0
       }
+      minWidth={288}
+      panelClassName="fh-effort-popover"
       trigger={
         <>
           {icon}
@@ -9664,25 +9859,32 @@ function ThinkingPicker({
         </>
       }
     >
-      {levels.length === 0 ? (
-        <p className="dropdown-empty muted">{t("noModels")}</p>
-      ) : (
-        levels.map((level) => {
-          const selected = level === current;
-          return (
-            <button
-              key={level}
-              role="option"
-              aria-selected={selected}
-              className="dropdown-item"
-              onClick={() => onSelect(level)}
-            >
-              <span>{valueLabel(language, level)}</span>
-              {selected && <Check size={13} />}
-            </button>
-          );
-        })
-      )}
+      <div className="fh-efforts">
+        <span className="fh-efforts-label">
+          {zh ? "思考深度" : "Reasoning effort"}
+        </span>
+        {levels.length === 0 ? (
+          <p className="dropdown-empty muted">{t("noModels")}</p>
+        ) : (
+          <div className="fh-seg" role="group" aria-label={t("chooseThinking")}>
+            {levels.map((level) => {
+              const selected = level === current;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`dropdown-item fh-seg-option${selected ? " on" : ""}`}
+                  onClick={() => onSelect(level)}
+                >
+                  {valueLabel(language, level)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </Dropdown>
   );
 }
@@ -9871,7 +10073,8 @@ function StreamingThinkingRow({
   return (
     <div className="thinking-row thinking-row-streaming">
       <div className="thinking-row-heading">
-        <Sparkles size={13} /> {t("thinking")}
+        <Sparkles size={13} />{" "}
+        <span className="thinking-live-label">{t("thinking")}</span>
       </div>
       <div
         ref={viewportRef}
@@ -10189,6 +10392,19 @@ function MessageRow({
   const t = (key: MessageKey) => translate(language, key);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [copyMarkdownFailed, setCopyMarkdownFailed] = useState(false);
+  // Freehand's live answer: characters arrive at a readable pace, and a new
+  // block settles in softly once instead of appearing all at once.
+  const streamingAnswer = row.role === "assistant" && streaming;
+  const pacedText = usePacedText(row.text, streamingAnswer, row.id);
+  const [fresh, setFresh] = useState(false);
+  const freshSeen = useRef(false);
+  useEffect(() => {
+    if (!streamingAnswer || freshSeen.current) return;
+    freshSeen.current = true;
+    setFresh(true);
+    const timer = window.setTimeout(() => setFresh(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [streamingAnswer]);
   const copyLabel = t(
     copiedMarkdown
       ? "copied"
@@ -10210,7 +10426,9 @@ function MessageRow({
   }
 
   return (
-    <article className={`message ${row.role}`}>
+    <article
+      className={`message ${row.role}${streamingAnswer ? " streaming" : ""}${fresh ? " fresh" : ""}`}
+    >
       <div className="message-heading">
         {row.role === "assistant" && <Mark />}
         <strong>{row.role === "assistant" ? "rpi" : t("you")}</strong>
@@ -10219,7 +10437,7 @@ function MessageRow({
         {row.role === "assistant" ? (
           <MarkdownBody
             key={streaming ? streamKey : undefined}
-            text={row.text}
+            text={streamingAnswer ? pacedText : row.text}
             language={language}
             streaming={streaming}
           />

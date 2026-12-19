@@ -13182,7 +13182,7 @@ for (const width of [1280, 390]) {
           style.borderBottomLeftRadius,
         ];
       });
-    expect(await corners()).toEqual(["18px", "18px", "18px", "18px"]);
+    expect(await corners()).toEqual(["12px", "12px", "12px", "12px"]);
     if (width === 390)
       await page
         .getByRole("button", { name: "Toggle sidebar", exact: true })
@@ -13195,7 +13195,7 @@ for (const width of [1280, 390]) {
     await expect(
       page.locator(".message.assistant .message-heading strong"),
     ).toHaveText("rpi");
-    expect(await corners()).toEqual(["18px", "18px", "18px", "18px"]);
+    expect(await corners()).toEqual(["12px", "12px", "12px", "12px"]);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

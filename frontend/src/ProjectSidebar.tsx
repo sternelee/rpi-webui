@@ -61,11 +61,13 @@ export function Modal({
   onClose,
   children,
   language = "en",
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   language?: Language;
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -93,7 +95,9 @@ export function Modal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="workspace-dialog-surface">
+      <div
+        className={`workspace-dialog-surface${className ? ` ${className}` : ""}`}
+      >
         <div className="dialog-heading">
           <h2>{title}</h2>
           <button

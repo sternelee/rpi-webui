@@ -17,8 +17,8 @@ export function useTheme() {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
-  const theme: ResolvedTheme = preference === "system"
-    ? (systemDark ? "dark" : "light") : preference;
+  const theme: ResolvedTheme =
+    preference === "system" ? (systemDark ? "dark" : "light") : preference;
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -30,9 +30,9 @@ export function useTheme() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute(
-      "content", theme === "dark" ? "#161618" : "#f5f5f7",
-    );
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#0f0f11" : "#ffffff");
   }, [theme]);
 
   useEffect(() => {
@@ -43,5 +43,9 @@ export function useTheme() {
     }
   }, [preference]);
 
-  return { theme, themePreference: preference, setThemePreference: setPreference };
+  return {
+    theme,
+    themePreference: preference,
+    setThemePreference: setPreference,
+  };
 }
