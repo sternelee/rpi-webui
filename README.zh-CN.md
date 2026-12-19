@@ -87,8 +87,19 @@ crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` �
 ## 下一轮提示建议
 
 一轮运行结束后，Web UI 会向后端请求下一轮提示建议。后端通过可配置模型运行无头
-`rpi -p` 子进程，结果以灰字显示在空的输入框中；按 **Tab** 接受，或继续输入忽略。
-已有草稿不会被覆盖。
+`rpi -p` 子进程，结果以灰字显示在空的输入框中。
+
+![空输入框中的灰字下一轮提示建议](docs/screenshots/ghost-suggestion.png)
+
+灰字建议只在输入框为空时显示，并带有 `Tab` 提示。按 **Tab** 接受并填入草稿
+（光标移到末尾），或继续输入以忽略。已有草稿不会被覆盖。
+
+![按 Tab 接受后的输入框](docs/screenshots/ghost-suggestion-accepted.png)
+
+只有成功结束且未中止、非压缩的 settlement 才会触发建议请求；输入、提交、开始新一轮
+运行或切换会话都会清除灰字并丢弃进行中的结果。
+
+### 配置
 
 配置使用 `prompt-suggest.json`（依次为 `$RPI_CODING_AGENT_DIR` / `~/.rpi/agent`，
 再到项目 `.rpi/`）和 `RPI_PROMPT_SUGGEST*` 环境变量：
@@ -107,8 +118,16 @@ crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` �
 }
 ```
 
-未配置模型时使用当前会话的 provider/model；支持 `models.json` 中的自定义模型。
-项目配置只能设置 `enabled`、`contextMessages`、`language` 以及模型的 `provider`/`model`/`thinking`/`timeoutSeconds`；可执行路径 `rpiBin`、`baseUrl` 与 `extraArgs` 仅接受 agent home 配置或环境变量。
+- `model` 也可使用字符串简写：`"model": "provider/model"`。
+- 未配置模型时使用当前会话的 provider/model；支持 `models.json` 中的自定义模型。
+- 项目配置只能设置 `enabled`、`contextMessages`、`language` 以及模型的
+  `provider`/`model`/`thinking`/`timeoutSeconds`；可执行路径 `rpiBin`、`baseUrl`
+  与 `extraArgs` 仅接受 agent home 配置或环境变量。
+- 环境变量：`RPI_PROMPT_SUGGEST=1|0`、`RPI_PROMPT_SUGGEST_MODEL=provider/model`、
+  `RPI_PROMPT_SUGGEST_THINKING`、`RPI_PROMPT_SUGGEST_BASE_URL`、
+  `RPI_PROMPT_SUGGEST_TIMEOUT`、`RPI_PROMPT_SUGGEST_CONTEXT`、
+  `RPI_PROMPT_SUGGEST_LANGUAGE`、`RPI_PROMPT_SUGGEST_RPI_BIN`、
+  `RPI_PROMPT_SUGGEST_EXTRA_ARGS`。
 
 ## 验证情况
 

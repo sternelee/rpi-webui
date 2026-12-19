@@ -119,9 +119,22 @@ merged and published upstream, this can switch to the crates.io release.
 ## Prompt suggestions
 
 After a run settles, the web UI asks the backend for a next-prompt suggestion.
-The backend runs a headless `rpi -p` child with a configurable model and the
-result appears as dim ghost text in an empty composer; press **Tab** to accept
-it or keep typing to ignore it. Existing drafts are never overwritten.
+The backend runs a headless `rpi -p` child with a configurable model, and the
+result appears as dim ghost text in an empty composer.
+
+![Ghost next-prompt suggestion in the empty composer](docs/screenshots/ghost-suggestion.png)
+
+The suggestion is only shown while the composer is empty and is marked with a
+`Tab` hint. Press **Tab** to accept it into the draft (the caret moves to the
+end), or simply keep typing to ignore it. Existing drafts are never overwritten.
+
+![Suggestion accepted into the composer after pressing Tab](docs/screenshots/ghost-suggestion-accepted.png)
+
+Suggestion requests are triggered only for successful, non-aborted,
+non-compacted settlements. Typing, submitting, starting a new run, or switching
+sessions clears the ghost state and discards any in-flight result.
+
+### Configuration
 
 Configuration uses `prompt-suggest.json` (agent home `$RPI_CODING_AGENT_DIR`
 or `~/.rpi/agent`, then the project `.rpi/`) and `RPI_PROMPT_SUGGEST*`
@@ -141,11 +154,18 @@ environment variables:
 }
 ```
 
-Without a configured model it uses the current session provider/model; custom
-providers/models from `models.json` are supported. Project config may set
-`enabled`, `contextMessages`, `language`, and model `provider`/`model`/
-`thinking`/`timeoutSeconds`; executable paths (`rpiBin`), `baseUrl`, and
-`extraArgs` are honored only from the agent home config or environment.
+- `model` may also be a string shorthand: `"model": "provider/model"`.
+- Without a configured model it uses the current session provider/model;
+  custom providers/models from `models.json` are supported.
+- Project config may set `enabled`, `contextMessages`, `language`, and model
+  `provider`/`model`/`thinking`/`timeoutSeconds`; executable paths (`rpiBin`),
+  `baseUrl`, and `extraArgs` are honored only from the agent home config or
+  environment.
+- Environment variables: `RPI_PROMPT_SUGGEST=1|0`,
+  `RPI_PROMPT_SUGGEST_MODEL=provider/model`, `RPI_PROMPT_SUGGEST_THINKING`,
+  `RPI_PROMPT_SUGGEST_BASE_URL`, `RPI_PROMPT_SUGGEST_TIMEOUT`,
+  `RPI_PROMPT_SUGGEST_CONTEXT`, `RPI_PROMPT_SUGGEST_LANGUAGE`,
+  `RPI_PROMPT_SUGGEST_RPI_BIN`, `RPI_PROMPT_SUGGEST_EXTRA_ARGS`.
 
 ## Verification
 
