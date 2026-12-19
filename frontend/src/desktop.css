@@ -1011,7 +1011,7 @@
 }
 .workspace .composer-queue-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   padding: 7px 8px;
