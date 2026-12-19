@@ -1762,7 +1762,7 @@
     display: none;
   }
   .workspace.workspace--immersive .composer-area.composer-area-answering {
-    display: block;
+    display: grid;
   }
   .workbench,
   .workspace .inspector {

@@ -4815,6 +4815,20 @@ details[open] > summary:before {
    answerable there, so the hidden composer is lifted instead of the slot. */
 .composer-area-answering {
   position: relative;
+  /* The card and the hidden composer share one in-flow grid cell: the card
+     replaces the composer's space and the transcript shrinks instead of the
+     card floating upward over the newest reply. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.composer-area-answering > .composer,
+.composer-area-answering > .dialog-card {
+  grid-column: 1;
+  grid-row: 2;
+}
+.composer-area-answering > .composer-attachments {
+  grid-column: 1;
+  grid-row: 1;
 }
 .composer-area-answering > .composer {
   /* The card covers the composer visually, but the composer stays addressable
@@ -4826,16 +4840,9 @@ details[open] > summary:before {
 }
 .composer-area-answering > .slash-menu,
 .composer-area-answering > .composer-queue-panel {
-  visibility: hidden;
+  display: none;
 }
 .composer-area-answering > .dialog-card {
-  /* Anchored to the composer's bottom edge and growing upward over the
-     transcript: a five- or six-option card is taller than the composer it
-     replaces, and growing up keeps its actions at the height the send button
-     already occupies. */
-  position: absolute;
-  inset-inline: var(--composer-pad-x);
-  bottom: 17px;
   z-index: 2;
   max-height: calc(100dvh - 24px);
 }
