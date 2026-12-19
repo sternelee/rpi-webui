@@ -8,6 +8,7 @@ pub mod config;
 mod desktop;
 mod file_links;
 mod plugin;
+mod prompt_suggest;
 mod server;
 mod startup;
 mod updates;

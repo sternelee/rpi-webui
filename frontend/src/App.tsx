@@ -1474,6 +1474,16 @@ export default function App() {
     previousDraft: string;
   } | null>(null);
   const [draft, setDraft] = useState("");
+  const [ghostSuggestion, setGhostSuggestion] = useState<string | null>(null);
+  const [suggestionTick, setSuggestionTick] = useState(0);
+  const suggestionTarget = useRef("");
+  const suggestionSeq = useRef(0);
+  const suggestionAbort = useRef<AbortController | null>(null);
+  const suggestionRowsRef = useRef<Row[]>([]);
+  const suggestionRuntimeRef = useRef<RuntimeState | null>(null);
+  const suggestionProjectRef = useRef<Project | undefined>(undefined);
+  suggestionRowsRef.current = liveRows;
+  suggestionRuntimeRef.current = runtime;
   // Adaptive draft height: modern Chromium uses CSS `field-sizing: content`;
   // measure scrollHeight for other engines and reset cleanly on send/switch.
   useLayoutEffect(() => {
@@ -1489,12 +1499,22 @@ export default function App() {
     value: string,
     targetSession = activeSessionRef.current,
   ) {
-    if (targetSession === activeSessionRef.current) setDraft(value);
+    if (targetSession === activeSessionRef.current) {
+      setDraft(value);
+      setGhostSuggestion(null);
+    }
     if (!targetSession) return;
     if (value.length > 0) draftBySession.current.set(targetSession, value);
     else draftBySession.current.delete(targetSession);
     saveDrafts(draftBySession.current);
   }
+
+  useEffect(() => {
+    suggestionSeq.current += 1;
+    suggestionAbort.current?.abort();
+    suggestionTarget.current = "";
+    setGhostSuggestion(null);
+  }, [sessionId]);
 
   const clearDrafts = useCallback(() => {
     draftBySession.current.clear();
@@ -2868,6 +2888,62 @@ export default function App() {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [mobileSessionQuery, projects, sidebarSessions]);
   const project = projects.find((entry) => entry.id === projectId);
+  suggestionProjectRef.current = project;
+  useEffect(() => {
+    if (!suggestionTick) return;
+    const target = suggestionTarget.current;
+    if (!target || activeSessionRef.current !== target) return;
+    const messages = suggestionRowsRef.current
+      .filter(
+        (row): row is Extract<Row, { kind: "text" }> =>
+          row.kind === "text" &&
+          (row.role === "user" || row.role === "assistant") &&
+          row.text.trim().length > 0,
+      )
+      .slice(-20)
+      .map((row) => ({
+        role: row.role,
+        content: row.text.slice(0, 2_000),
+      }));
+    if (
+      !messages.some((message) => message.role === "user") ||
+      !messages.some((message) => message.role === "assistant")
+    )
+      return;
+    suggestionAbort.current?.abort();
+    const controller = new AbortController();
+    suggestionAbort.current = controller;
+    const seq = ++suggestionSeq.current;
+    const modelState = suggestionRuntimeRef.current;
+    const model =
+      modelState?.provider && modelState?.modelId
+        ? `${modelState.provider}/${modelState.modelId}`
+        : undefined;
+    void api
+      .promptSuggestion(
+        {
+          messages,
+          cwd: suggestionProjectRef.current?.path,
+          model,
+        },
+        controller.signal,
+      )
+      .then((result) => {
+        if (
+          controller.signal.aborted ||
+          seq !== suggestionSeq.current ||
+          activeSessionRef.current !== target
+        )
+          return;
+        const text =
+          typeof result?.suggestion === "string"
+            ? result.suggestion.trim()
+            : "";
+        if (text) setGhostSuggestion(text);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [suggestionTick]);
   const activeSession = sidebarSessions.find(
     (entry) => entry.sessionId === sessionId,
   );
@@ -3091,6 +3167,12 @@ export default function App() {
       switch (event.type) {
         case "agent_start":
         case "operation_accepted": {
+          if (event.type === "agent_start") {
+            suggestionSeq.current += 1;
+            suggestionAbort.current?.abort();
+            suggestionTarget.current = "";
+            setGhostSuggestion(null);
+          }
           const isCompacting =
             event.type === "operation_accepted" && event.command === "compact";
           patchCompacting(isCompacting);
@@ -3188,6 +3270,15 @@ export default function App() {
             },
           ]);
           setSettleTick((tick) => tick + 1);
+          if (
+            !failure &&
+            !event.error &&
+            outcome !== "compacted" &&
+            activeSessionRef.current
+          ) {
+            suggestionTarget.current = activeSessionRef.current;
+            setSuggestionTick((value) => value + 1);
+          }
           break;
         }
         case "ui_dialog_request": {
@@ -5533,6 +5624,9 @@ export default function App() {
 
   async function submit(event?: FormEvent, forceContinue = false) {
     event?.preventDefault();
+    suggestionSeq.current += 1;
+    suggestionAbort.current?.abort();
+    setGhostSuggestion(null);
     if (
       stopRequest.current === navigationRevision.current ||
       uploadScope.current?.pending
@@ -8776,6 +8870,12 @@ export default function App() {
                       <span>{t("dropFilesHere")}</span>
                     </div>
                   )}
+                  {ghostSuggestion && draft.length === 0 && !visiblePreview && !dialog && (
+                    <div className="composer-ghost" aria-hidden="true">
+                      <span>{ghostSuggestion}</span>
+                      <span className="composer-ghost-hint">Tab</span>
+                    </div>
+                  )}
                   <textarea
                     ref={composerInputRef}
                     value={draft}
@@ -8840,6 +8940,31 @@ export default function App() {
                     onKeyDown={(event) => {
                       composerShiftEnter.current = event.shiftKey;
                       if (
+                        event.key === "Tab" &&
+                        !event.shiftKey &&
+                        !event.altKey &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        ghostSuggestion &&
+                        draft.length === 0 &&
+                        !visiblePreview &&
+                        !dialog
+                      ) {
+                        event.preventDefault();
+                        const suggestion = ghostSuggestion;
+                        updateDraft(suggestion, sessionId);
+                        requestAnimationFrame(() => {
+                          const input = composerInputRef.current;
+                          if (!input) return;
+                          input.focus();
+                          input.setSelectionRange(
+                            suggestion.length,
+                            suggestion.length,
+                          );
+                        });
+                        return;
+                      }
+                      if (
                         event.key !== "Enter" ||
                         event.shiftKey ||
                         // Touch keyboards have no Shift; Enter inserts a newline.
@@ -8853,7 +8978,11 @@ export default function App() {
                       event.preventDefault();
                       void submit();
                     }}
-                    placeholder={t("sendPlaceholder")}
+                    placeholder={
+                      ghostSuggestion && draft.length === 0
+                        ? ""
+                        : t("sendPlaceholder")
+                    }
                     disabled={!sessionId}
                     aria-label={t("sendPlaceholder")}
                     aria-keyshortcuts="Shift+Enter"

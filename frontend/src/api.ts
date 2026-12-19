@@ -1373,6 +1373,18 @@ export const api = {
     signal?: AbortSignal,
   ) =>
     commandData<unknown>(id, "execute_command", { name, arguments: args }, signal),
+  promptSuggestion: (
+    body: {
+      messages: Array<{ role: string; content: string }>;
+      cwd?: string;
+      model?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
+    request<{ suggestion?: string | null; error?: string }>(
+      "/prompt-suggestion",
+      { method: "POST", body: JSON.stringify(body), signal },
+    ),
   authStatus: (id: string, signal?: AbortSignal) =>
     commandData<{ providers: AuthProviderStatus[] }>(
       id,

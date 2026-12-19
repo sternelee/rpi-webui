@@ -114,7 +114,10 @@ pub(crate) async fn run_until(
     };
     let socket = config.local_host_socket.clone();
     let update_routes = crate::updates::routes(Arc::new(config.clone()));
-    let frontend = frontend(Some(config.clone())).merge(update_routes);
+    let suggestion_routes = crate::prompt_suggest::routes(Arc::new(config.clone()));
+    let frontend = frontend(Some(config.clone()))
+        .merge(update_routes)
+        .merge(suggestion_routes);
     let http = rpi_httpcore::AppConfig {
         service_name: "rpi-webui",
         service_version: Some(env!("CARGO_PKG_VERSION")),

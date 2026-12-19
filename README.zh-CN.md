@@ -84,6 +84,32 @@ rpi-httpcore = { path = "crates/rpi-httpcore", version = "0.1.36" }
 
 crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` 支持。`crates/` 下的这份副本（及其路径依赖如 `rpi-extcore`）携带了这部分补丁：不改动注册表即可发现并读取原生项目/会话，并接通了对应的 `nativeCatalog` / `--native-catalog` 配置。等上游合入并发布后，即可切换回 crates.io 正式版本。
 
+## 下一轮提示建议
+
+一轮运行结束后，Web UI 会向后端请求下一轮提示建议。后端通过可配置模型运行无头
+`rpi -p` 子进程，结果以灰字显示在空的输入框中；按 **Tab** 接受，或继续输入忽略。
+已有草稿不会被覆盖。
+
+配置使用 `prompt-suggest.json`（依次为 `$RPI_CODING_AGENT_DIR` / `~/.rpi/agent`，
+再到项目 `.rpi/`）和 `RPI_PROMPT_SUGGEST*` 环境变量：
+
+```json
+{
+  "enabled": true,
+  "contextMessages": 8,
+  "language": "auto",
+  "model": {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "thinking": "low",
+    "timeoutSeconds": 30
+  }
+}
+```
+
+未配置模型时使用当前会话的 provider/model；支持 `models.json` 中的自定义模型。
+项目配置只能设置 `enabled`、`contextMessages`、`language` 以及模型的 `provider`/`model`/`thinking`/`timeoutSeconds`；可执行路径 `rpiBin`、`baseUrl` 与 `extraArgs` 仅接受 agent home 配置或环境变量。
+
 ## 验证情况
 
 - `rpi-extcore`：571 个单测通过（含新增测试：不生成注册表文件即可列出并读取 CLI 会话，默认模式仍只读注册表）。

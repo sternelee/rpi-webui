@@ -116,6 +116,37 @@ native projects/sessions without mutating the registry, together with the
 matching `nativeCatalog` / `--native-catalog` plumbing. Once the change is
 merged and published upstream, this can switch to the crates.io release.
 
+## Prompt suggestions
+
+After a run settles, the web UI asks the backend for a next-prompt suggestion.
+The backend runs a headless `rpi -p` child with a configurable model and the
+result appears as dim ghost text in an empty composer; press **Tab** to accept
+it or keep typing to ignore it. Existing drafts are never overwritten.
+
+Configuration uses `prompt-suggest.json` (agent home `$RPI_CODING_AGENT_DIR`
+or `~/.rpi/agent`, then the project `.rpi/`) and `RPI_PROMPT_SUGGEST*`
+environment variables:
+
+```json
+{
+  "enabled": true,
+  "contextMessages": 8,
+  "language": "auto",
+  "model": {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "thinking": "low",
+    "timeoutSeconds": 30
+  }
+}
+```
+
+Without a configured model it uses the current session provider/model; custom
+providers/models from `models.json` are supported. Project config may set
+`enabled`, `contextMessages`, `language`, and model `provider`/`model`/
+`thinking`/`timeoutSeconds`; executable paths (`rpiBin`), `baseUrl`, and
+`extraArgs` are honored only from the agent home config or environment.
+
 ## Verification
 
 - `rpi-extcore`: 571 unit tests pass, including a new test proving unregistered
