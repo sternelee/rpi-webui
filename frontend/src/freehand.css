@@ -1790,11 +1790,18 @@ kbd {
   left: 16px;
   right: 10px;
   padding: 14px 0 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.workspace .composer-ghost-text {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--fh-faint);
   font-family: inherit;
   font-size: 14.5px;
   line-height: 1.55;
-  pointer-events: none;
   user-select: none;
   overflow: hidden;
   white-space: pre-wrap;
@@ -1803,10 +1810,24 @@ kbd {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-.workspace .composer-ghost-hint {
-  margin-left: 8px;
-  font-size: 0.82em;
-  opacity: 0.75;
+.workspace .composer-ghost-accept {
+  flex: 0 0 auto;
+  pointer-events: auto;
+  margin-top: -2px;
+  padding: 1px 7px;
+  border: 1px solid var(--fh-hair);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fh-faint);
+  font: inherit;
+  font-size: 0.78em;
+  line-height: 1.5;
+  cursor: pointer;
+  user-select: none;
+}
+.workspace .composer-ghost-accept:hover {
+  color: var(--fh-ink);
+  border-color: var(--fh-faint);
 }
 .workspace .composer textarea::placeholder {
   color: var(--fh-faint);
@@ -3201,8 +3222,14 @@ kbd {
     left: 12px;
     right: 8px;
     padding: 12px 0 10px;
+  }
+  .workspace .composer-ghost-text {
     font-size: 16px;
     line-height: 1.45;
+  }
+  .workspace .composer-ghost-accept {
+    padding: 3px 10px;
+    font-size: 0.82em;
   }
   .workspace .composer-metrics,
   .workspace .slim-metrics {

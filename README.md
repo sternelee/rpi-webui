@@ -124,9 +124,10 @@ result appears as dim ghost text in an empty composer.
 
 ![Ghost next-prompt suggestion in the empty composer](docs/screenshots/ghost-suggestion.png)
 
-The suggestion is only shown while the composer is empty and is marked with a
-`Tab` hint. Press **Tab** to accept it into the draft (the caret moves to the
-end), or simply keep typing to ignore it. Existing drafts are never overwritten.
+The suggestion is only shown while the composer is empty. Press **Tab** (or
+tap the **Use** / **采用** button, which is shown on mobile where the soft
+keyboard has no Tab key) to accept it into the draft; the caret moves to the
+end. Keep typing to ignore it. Existing drafts are never overwritten.
 
 ![Suggestion accepted into the composer after pressing Tab](docs/screenshots/ghost-suggestion-accepted.png)
 

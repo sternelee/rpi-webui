@@ -1372,7 +1372,7 @@ export const api = {
     args: string,
     signal?: AbortSignal,
   ) =>
-    commandData<unknown>(id, "execute_command", { name, arguments: args }, signal),
+    commandData<unknown>(id, "execute_command", { command: name, args }, signal),
   promptSuggestion: (
     body: {
       messages: Array<{ role: string; content: string }>;

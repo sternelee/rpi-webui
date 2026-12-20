@@ -91,8 +91,8 @@ crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` �
 
 ![空输入框中的灰字下一轮提示建议](docs/screenshots/ghost-suggestion.png)
 
-灰字建议只在输入框为空时显示，并带有 `Tab` 提示。按 **Tab** 接受并填入草稿
-（光标移到末尾），或继续输入以忽略。已有草稿不会被覆盖。
+灰字建议只在输入框为空时显示。按 **Tab** 接受并填入草稿（光标移到末尾），或点击右侧的
+**采用** 按钮（移动端软键盘没有 Tab 键时使用）；继续输入即可忽略。已有草稿不会被覆盖。
 
 ![按 Tab 接受后的输入框](docs/screenshots/ghost-suggestion-accepted.png)
 

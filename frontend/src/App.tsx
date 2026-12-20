@@ -2981,6 +2981,10 @@ export default function App() {
       const ext =
         commandsResult.status === "fulfilled"
           ? (commandsResult.value.commands ?? [])
+              .map((entry) => ({
+                ...entry,
+                name: entry.name?.replace(/^\/+/, "") ?? "",
+              }))
               .filter((entry) => entry.name && !builtins.has(`/${entry.name}`))
               .map((entry) => ({
                 name: `/${entry.name}`,
@@ -5620,6 +5624,18 @@ export default function App() {
       desktopSendingRef.current = false;
       setDesktopSending(false);
     }
+  }
+
+  function acceptGhostSuggestion() {
+    if (!ghostSuggestion || draft.length > 0) return;
+    const suggestion = ghostSuggestion;
+    updateDraft(suggestion, sessionId);
+    requestAnimationFrame(() => {
+      const input = composerInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(suggestion.length, suggestion.length);
+    });
   }
 
   async function submit(event?: FormEvent, forceContinue = false) {
@@ -8871,9 +8887,23 @@ export default function App() {
                     </div>
                   )}
                   {ghostSuggestion && draft.length === 0 && !visiblePreview && !dialog && (
-                    <div className="composer-ghost" aria-hidden="true">
-                      <span>{ghostSuggestion}</span>
-                      <span className="composer-ghost-hint">Tab</span>
+                    <div className="composer-ghost">
+                      <span className="composer-ghost-text" aria-hidden="true">
+                        {ghostSuggestion}
+                      </span>
+                      <button
+                        type="button"
+                        className="composer-ghost-accept"
+                        aria-label={`${language === "zh" ? "采用建议" : "Accept suggestion"}: ${ghostSuggestion}`}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => acceptGhostSuggestion()}
+                      >
+                        {isMobileViewport()
+                          ? language === "zh"
+                            ? "采用"
+                            : "Use"
+                          : "Tab"}
+                      </button>
                     </div>
                   )}
                   <textarea
@@ -8951,17 +8981,7 @@ export default function App() {
                         !dialog
                       ) {
                         event.preventDefault();
-                        const suggestion = ghostSuggestion;
-                        updateDraft(suggestion, sessionId);
-                        requestAnimationFrame(() => {
-                          const input = composerInputRef.current;
-                          if (!input) return;
-                          input.focus();
-                          input.setSelectionRange(
-                            suggestion.length,
-                            suggestion.length,
-                          );
-                        });
+                        acceptGhostSuggestion();
                         return;
                       }
                       if (
