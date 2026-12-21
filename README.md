@@ -64,6 +64,25 @@ RUSTFLAGS="-C strip=none" rpi install --path . --force
 Then run `rpi --webserver` (or `--web`). Note that `rpi --webserver` and the
 standalone `rpi-webui` binary are the same server.
 
+## Install as an app (PWA)
+
+`rpi-webui` ships a web app manifest, icons, and a minimal service worker, so it
+can be installed as a standalone app from a supported browser.
+
+- **Desktop Chrome/Edge**: open the workspace over HTTPS (or `http://127.0.0.1`),
+  then click **Install app** in the sidebar or use the browser's install control
+  in the address bar.
+- **Android Chrome**: open the workspace over HTTPS, then choose **Install app**.
+  HTTP on a LAN address is not a secure context and cannot be installed.
+- **iOS Safari**: open the workspace over HTTPS, tap **Share → Add to Home
+  Screen**. The page includes the standalone web-app meta tags and a 512px
+  opaque `apple-touch-icon` so it opens without browser chrome.
+
+The service worker only caches the app shell (`/`, manifest, icons) as an
+offline fallback. Navigations stay network-first so a rebuilt frontend is picked
+up immediately, and `/api/` requests are never cached. If the browser's install
+prompt is unavailable or rejected, the sidebar entry shows manual instructions.
+
 ## Configuration
 
 `rpi-webui` reads:

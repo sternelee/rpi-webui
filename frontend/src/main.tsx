@@ -39,3 +39,13 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </React.StrictMode>,
 );
+
+// Register the offline shell worker in production builds only: the dev server
+// and tests should never keep a cached shell across reloads.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => {
+      /* PWA install remains available without the offline shell. */
+    });
+  });
+}

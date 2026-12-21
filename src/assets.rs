@@ -92,6 +92,8 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK, "{icon}");
             assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
         }
+        let worker = named("sw.js", "text/javascript; charset=utf-8");
+        assert_eq!(worker.status(), StatusCode::OK);
     }
 
     #[test]

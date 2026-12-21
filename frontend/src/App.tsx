@@ -7865,9 +7865,13 @@ export default function App() {
                     title={t("installApp")}
                     onClick={() => {
                       // A captured browser prompt installs directly; iOS and
-                      // browsers without that event get the manual route.
-                      if (install.canPrompt) void install.promptInstall();
-                      else setInstallHint((open) => !open);
+                      // browsers without that event (or a rejected prompt) get
+                      // the manual route.
+                      if (install.canPrompt) {
+                        void install.promptInstall().then((outcome) => {
+                          if (outcome === "failed") setInstallHint(true);
+                        });
+                      } else setInstallHint((open) => !open);
                     }}
                   >
                     <Download size={14} />

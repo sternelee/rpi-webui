@@ -47,6 +47,16 @@ RUSTFLAGS="-C strip=none" rpi install --path . --force
 
 随后运行 `rpi --webserver`（或 `--web`）。
 
+## 安装为桌面/手机应用（PWA）
+
+`rpi-webui` 自带 Web App Manifest、图标和最小化的 Service Worker，可从支持的浏览器安装为独立应用。
+
+- **桌面 Chrome/Edge**：通过 HTTPS（或 `http://127.0.0.1`）打开工作区，点击侧栏的**安装到桌面**或地址栏的安装按钮。
+- **Android Chrome**：通过 HTTPS 打开工作区后选择**安装应用**；局域网 HTTP 地址不是安全上下文，无法安装。
+- **iOS Safari**：通过 HTTPS 打开后点击**分享 → 添加到主屏幕**；页面包含独立模式 meta 标签和不透明的 512px `apple-touch-icon`，打开时不会显示浏览器工具栏。
+
+Service Worker 只缓存应用壳（`/`、manifest、图标）作为离线兜底；页面导航保持网络优先，重建后的前端会立即生效，`/api/` 请求从不缓存。浏览器安装提示不可用或被拒绝时，侧栏入口会显示手动安装说明。
+
 ## 配置
 
 依次读取 `$RPI_CODING_AGENT_DIR/webui.json`（默认 `~/.rpi/agent/webui.json`）和 `<启动项目>/.rpi/webui.json`，命令行参数覆盖配置文件。字段与 `rpi-web` 相同，仅默认值不同：

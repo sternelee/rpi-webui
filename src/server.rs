@@ -173,6 +173,7 @@ pub(crate) fn frontend(config: Option<AppConfig>) -> Router {
         // metadata is linked from `index.html` at `/`, so it needs its own
         // route instead of the `/assets` mount.
         .route("/manifest.webmanifest", get(manifest))
+        .route("/sw.js", get(service_worker))
         .route("/manifest-icon-192.png", get(manifest_icon_192))
         .route("/manifest-icon-512.png", get(manifest_icon_512))
         .route("/manifest-icon-maskable.png", get(manifest_icon_maskable))
@@ -240,6 +241,19 @@ async fn bundle_file(
 
 async fn manifest(State(state): State<FrontendState>) -> axum::response::Response {
     bundle_file(&state, "manifest.webmanifest", "application/manifest+json").await
+}
+
+async fn service_worker(State(state): State<FrontendState>) -> axum::response::Response {
+    let mut response = bundle_file(&state, "sw.js", "text/javascript; charset=utf-8").await;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
+    response.headers_mut().insert(
+        "service-worker-allowed",
+        axum::http::HeaderValue::from_static("/"),
+    );
+    response
 }
 
 // Explicit routes, not a path parameter: the icon set is fixed by the manifest,

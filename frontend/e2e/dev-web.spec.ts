@@ -2439,11 +2439,20 @@ test("the workspace exposes an installable manifest and icons", async ({
       expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
     ]),
   );
+  const worker = await request.get("/sw.js");
+  expect(worker.status()).toBe(200);
+  expect(worker.headers()["content-type"]).toContain("javascript");
   await page.goto("/");
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
     "href",
     "/manifest.webmanifest",
   );
+  await expect(
+    page.locator('meta[name="apple-mobile-web-app-capable"]'),
+  ).toHaveAttribute("content", "yes");
+  await expect(
+    page.locator('meta[name="mobile-web-app-capable"]'),
+  ).toHaveAttribute("content", "yes");
   for (const icon of body.icons) {
     const response = await request.get(icon.src);
     expect(response.status(), icon.src).toBe(200);
@@ -2516,6 +2525,38 @@ test("install entry opens the browser prompt and hides once installed", async ({
     .toBe(true);
   // An accepted install retires the entry without waiting for a reload.
   await expect(install).toHaveCount(0);
+});
+
+test("a rejected browser prompt falls back to install instructions", async ({
+  page,
+}) => {
+  await mockHost(page);
+  await page.goto("/");
+  const install = page.getByRole("button", {
+    name: "Install app",
+    exact: true,
+  });
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt") as Event & {
+      prompt: () => Promise<void>;
+      userChoice: Promise<{ outcome: string; platform: string }>;
+    };
+    event.prompt = async () => {
+      throw new Error("prompt unavailable");
+    };
+    event.userChoice = Promise.resolve({
+      outcome: "dismissed",
+      platform: "web",
+    });
+    window.dispatchEvent(event);
+  });
+  await expect(install).toBeVisible();
+  await install.click();
+  await expect(page.getByRole("status")).toContainText(
+    "Open the browser menu and choose Install app.",
+  );
+  // The single-use prompt event is retired; the entry stays for manual instructions.
+  await expect(install).toBeVisible();
 });
 
 test("the install entry can be dismissed and stays hidden", async ({

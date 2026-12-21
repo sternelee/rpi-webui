@@ -6,6 +6,8 @@ export interface InstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
+export type InstallOutcome = "accepted" | "dismissed" | "failed";
+
 const DISMISSED_KEY = "rpi-web-install-dismissed";
 
 /** Already launched from the installed app, not a browser tab. */
@@ -56,6 +58,7 @@ export function useInstallApp() {
   const [deferred, setDeferred] = useState<InstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(isStandalone);
   const [hidden, setHidden] = useState(dismissed);
+  const [promptFailed, setPromptFailed] = useState(false);
   useEffect(() => {
     const onPrompt = (event: Event) => {
       // Keep the event so the sidebar button can open the browser's own prompt.
@@ -78,14 +81,20 @@ export function useInstallApp() {
     };
   }, []);
   const ios = useMemo(isIosDevice, []);
-  const promptInstall = useCallback(async () => {
-    if (!deferred) return false;
-    await deferred.prompt();
-    const choice = await deferred.userChoice.catch(() => null);
-    if (choice?.outcome !== "accepted") return false;
-    // The event is single-use; a second call would be a no-op.
-    setDeferred(null);
-    return true;
+  const promptInstall = useCallback(async (): Promise<InstallOutcome> => {
+    if (!deferred) return "failed";
+    try {
+      await deferred.prompt();
+      const choice = await deferred.userChoice.catch(() => null);
+      // The event is single-use: a second prompt() would be rejected, so retire
+      // it whatever the user chose.
+      setDeferred(null);
+      return choice?.outcome === "accepted" ? "accepted" : "dismissed";
+    } catch {
+      setDeferred(null);
+      setPromptFailed(true);
+      return "failed";
+    }
   }, [deferred]);
   const dismiss = useCallback(() => {
     persistDismissed();
@@ -93,7 +102,7 @@ export function useInstallApp() {
   }, []);
   return {
     /** Show the sidebar entry only while installation is still possible. */
-    available: !installed && !hidden && (deferred !== null || ios),
+    available: !installed && !hidden && (deferred !== null || ios || promptFailed),
     /** A real browser prompt exists; otherwise the entry shows instructions. */
     canPrompt: deferred !== null,
     ios,
