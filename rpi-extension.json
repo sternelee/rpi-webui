@@ -1,0 +1,9 @@
+{
+  "name": "rpi-webui",
+  "version": "0.2.0",
+  "description": "在浏览器中按项目浏览、继续并远程访问 rpi 命令行会话，支持流式回复、文件预览与 Cloudflare 中继；源码安装前需在 frontend 目录运行 npm ci 和 npm run build。",
+  "descriptionEn": "Browse, resume and remotely reach rpi CLI sessions by project in a browser, with streamed replies, file previews and Cloudflare relay access. Before installing from source, run npm ci and npm run build in the frontend directory.",
+  "type": "extension",
+  "license": "MIT",
+  "build": "source"
+}

@@ -38,12 +38,17 @@ cargo build --release --locked
 
 浏览器打开 `http://127.0.0.1:3031`。默认只监听本地回环地址且不设置密码，配置方式与 `rpi-web` 一致。
 
-也可以作为 rpi 插件安装：
+也可以作为 rpi 插件安装。需要 `rpi` 1.0.1+、Rust 1.88+ 与 Node.js 20+。
+在仓库检出目录中先构建前端，让扩展内嵌 Web UI，再从根目录安装：
 
 ```sh
-# macOS 上 rpi install 默认的 strip 会破坏大型动态库的对齐，需显式关闭 strip：
+(cd frontend && npm ci && npm run build)
 RUSTFLAGS="-C strip=none" rpi install --path . --force
 ```
+
+macOS 上显式指定 `-C strip=none` 很关键：否则 `rpi install` 自带的 strip 会破坏
+这个较大动态库的对齐（`dlopen: mis-aligned LINKEDIT string pool`）；其他平台加上
+也无害。只跑服务端、不提供浏览器界面时可跳过 `npm` 一步。
 
 随后运行 `rpi --webserver`（或 `--web`）。
 
@@ -164,7 +169,7 @@ cd .. && rpi --web --relay=rpi-webui-relay.<你>.workers.dev
 
 - `rpi-extcore`：571 个单测通过（含新增测试：不生成注册表文件即可列出并读取 CLI 会话，默认模式仍只读注册表）。
 - `rpi-web`：36 个单测通过，无回归。
-- `rpi-webui`：36 个单测通过；前端 `tsc --noEmit` 与 `vite build` 通过。
+- `rpi-webui`：50 个单测通过（含 relay 集成测试）；前端 `tsc --noEmit` 与 `vite build` 通过。
 - macOS 真机（`rpi 1.0.1`）：从 `~/.rpi/sessions` 直接列出 20 个项目、104 个 CLI 会话，全程未创建 `~/.rpi-webui/` 目录。
 
 ## 许可证

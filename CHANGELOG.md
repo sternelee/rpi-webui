@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.2.0] - 2026-12-23
 
 ### Added
 
@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reachable from anywhere with no port forward, VPN or public address. HTTP,
   SSE and WebSockets are bridged; the relay (in `relay/`) keys each desktop by
   `sha256(token)`, stores nothing and runs on the Workers Free plan.
+
+## [0.1.0] - 2026-12-15
+
+### Added
 
 - Slash-palette support for extension commands (`get_commands` /
   `execute_command` passthrough) and native skills (`GET /sessions/{id}/skills`

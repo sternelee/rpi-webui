@@ -53,13 +53,20 @@ password; set a password or bind address the same way as `rpi-web`.
 
 ### As an rpi plugin
 
-On macOS, `rpi install --path .` passes its own symbol-stripping step that can
-produce a misaligned `__LINKEDIT` string pool (`dlopen: mis-aligned LINKEDIT
-string pool`). Override the strip flag explicitly for this large cdylib:
+Requires `rpi` 1.0.1+, Rust 1.88+ and Node.js 20+. From a checkout of this
+repository, build the frontend first so the extension embeds the web UI, then
+install the crate from its root:
 
 ```sh
+(cd frontend && npm ci && npm run build)
 RUSTFLAGS="-C strip=none" rpi install --path . --force
 ```
+
+On macOS the explicit `-C strip=none` matters: `rpi install` otherwise passes
+its own symbol-stripping step, which can produce a misaligned `__LINKEDIT`
+string pool (`dlopen: mis-aligned LINKEDIT string pool`) for a cdylib this
+large. The flag is harmless elsewhere. Skip the `npm` step only for a
+server-only build that never serves the browser UI.
 
 Then run `rpi --webserver` (or `--web`). Note that `rpi --webserver` and the
 standalone `rpi-webui` binary are the same server.
@@ -217,8 +224,8 @@ wire protocol, limits and what the relay can see.
   CLI sessions are listed and readable without creating a registry file, while
   default mode remains registry-only.
 - `rpi-web`: 36 unit tests pass (no regression).
-- `rpi-webui`: 36 unit tests pass; frontend `tsc --noEmit` and `vite build`
-  pass.- Live check on macOS (`rpi 1.0.1`): 20 native projects and 104 CLI sessions
+- `rpi-webui`: 50 unit tests pass (including relay integration tests);
+  frontend `tsc --noEmit` and `vite build` pass.- Live check on macOS (`rpi 1.0.1`): 20 native projects and 104 CLI sessions
   listed from `~/.rpi/sessions` with no `~/.rpi-webui/` directory created.
 
 ## License
