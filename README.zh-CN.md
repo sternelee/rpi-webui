@@ -139,6 +139,27 @@ crates.io 上已发布的 `rpi-httpcore` 0.1.36 尚未包含 `native_catalog` �
   `RPI_PROMPT_SUGGEST_LANGUAGE`、`RPI_PROMPT_SUGGEST_RPI_BIN`、
   `RPI_PROMPT_SUGGEST_EXTRA_ARGS`。
 
+## 通过中继远程访问
+
+`rpi --web` 默认只监听回环地址。要在任何地方访问，又不开放端口、不装 VPN、
+不需要公网地址，就用 [`relay/`](relay/README.md) 里的 Cloudflare Worker 中继：
+
+```sh
+cd relay && npm install && npx wrangler deploy   # https://rpi-webui-relay.<你>.workers.dev
+cd .. && rpi --web --relay=rpi-webui-relay.<你>.workers.dev
+```
+
+启动页会打印形如 `https://rpi-webui-relay.<你>.workers.dev/?k=4f2c…` 的链接。
+打开一次即可：Worker 把访问密钥换成 HttpOnly Cookie 并跳转到 `/`，之后工作区
+就在中继的根路径下运行，所有请求与本地完全一致。HTTP、SSE 和 WebSocket 都走
+桌面端主动建立的那一条连接，断线会自动重连。
+
+访问密钥只生成一次，保存在 `~/.rpi-webui/relay-token`（权限 `0600`）。它等同
+于这台机器的密码——删除该文件即可让所有旧链接失效，也可用 `--relay-token` /
+`RPI_WEB_RELAY_TOKEN` 指定固定值。`webui.json` 里的 `{"relay": "host"}` 和
+环境变量 `RPI_WEB_RELAY` 同样有效。协议、限额以及中继能看到什么，见
+[`relay/README.md`](relay/README.md)。
+
 ## 验证情况
 
 - `rpi-extcore`：571 个单测通过（含新增测试：不生成注册表文件即可列出并读取 CLI 会话，默认模式仍只读注册表）。

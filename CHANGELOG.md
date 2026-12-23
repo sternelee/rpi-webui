@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Remote access through a self-hosted Cloudflare Worker relay: `rpi --web
+  --relay=<host>` dials out and keeps a WebSocket open, so the workspace is
+  reachable from anywhere with no port forward, VPN or public address. HTTP,
+  SSE and WebSockets are bridged; the relay (in `relay/`) keys each desktop by
+  `sha256(token)`, stores nothing and runs on the Workers Free plan.
+
 - Slash-palette support for extension commands (`get_commands` /
   `execute_command` passthrough) and native skills (`GET /sessions/{id}/skills`
   plus `/skill:<name>` prompt invocation).

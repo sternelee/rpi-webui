@@ -48,6 +48,8 @@ pub struct AppConfig {
     pub auto_name: bool,
     /// Discover projects and sessions directly from the native session root.
     pub native_catalog: bool,
+    /// Reach this workspace through an outbound relay (see `relay.rs`).
+    pub relay: Option<crate::relay::RelayConfig>,
 }
 
 impl Default for AppConfig {
@@ -67,6 +69,7 @@ impl Default for AppConfig {
             session_timeout_seconds: Some(30 * 60),
             auto_name: false,
             native_catalog: true,
+            relay: None,
         }
     }
 }
@@ -134,12 +137,28 @@ pub(crate) async fn run_until(
         admission_limit: 64,
         auto_name: config.auto_name,
         native_catalog: config.native_catalog,
+        extra_allowed_hosts: config
+            .relay
+            .as_ref()
+            .map(crate::relay::RelayConfig::public_hosts)
+            .unwrap_or_default(),
     };
     let on_listen = move |info: rpi_httpcore::Listening| {
         println!(
             "{}",
             crate::startup::page(info.address, &config, &info.hosts, info.password_enabled)
-        )
+        );
+        // Remote access dials out, so it starts once the listener is bound: the
+        // relay has to replay requests into a real port, and an unreachable
+        // relay must never keep the local workspace from starting.
+        if let Some(relay) = config.relay.clone() {
+            let server = loopback_target(info.address);
+            tokio::spawn(crate::relay::serve(
+                std::sync::Arc::new(relay),
+                server,
+                std::future::pending(),
+            ));
+        }
     };
     rpi_httpcore::serve_until_with_client_tools(
         http,
@@ -153,6 +172,18 @@ pub(crate) async fn run_until(
     .await
     .map_err(|error| error as Box<dyn std::error::Error>)
 }
+/// The address the relay replays requests into: a wildcard listener answers on
+/// loopback, and an explicitly bound address answers where it is bound.
+fn loopback_target(address: std::net::SocketAddr) -> std::net::SocketAddr {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    let ip = match address.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    SocketAddr::new(ip, address.port())
+}
+
 pub(crate) fn frontend(config: Option<AppConfig>) -> Router {
     let router = match &config {
         Some(config) => {

@@ -54,6 +54,10 @@ pub struct AppConfig {
     pub auto_name: bool,
     /// List projects and sessions straight from the native transcript root.
     pub native_catalog: bool,
+    /// Authorities this service is reachable through beyond the local
+    /// listener, such as a relay host that forwards the browser's own Host
+    /// and Origin. They are appended to whatever allowlist applies.
+    pub extra_allowed_hosts: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -74,6 +78,7 @@ impl Default for AppConfig {
             admission_limit: 64,
             auto_name: false,
             native_catalog: false,
+            extra_allowed_hosts: Vec::new(),
         }
     }
 }
