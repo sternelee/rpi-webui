@@ -10,7 +10,8 @@ pub const HELP: &str = "rpi-web [--config PATH] [--init]
        [--project PATH] [--rpi-bin PATH] [--bind IP] [--port N]
        [--add-project PATH]... [--projects-root PATH] [--assets PATH]
        [--session-dir PATH] [--registry PATH] [--session-timeout SECONDS]
-       [--auto-name | --no-auto-name] [--host-area [NAME]] [--version]
+       [--auto-name | --no-auto-name] [--host-area [NAME]]
+       [--relay HOST] [--relay-token TOKEN] [--version]
 
 Reads ~/.rpi/agent/web.json ($RPI_CODING_AGENT_DIR/web.json), then
 <startup-project>/.rpi/webui.json. A legacy ~/.rpi/webui.json is read first and
@@ -23,7 +24,11 @@ Use hostArea: true or hostArea: \"NAME\" in web.json. Use false for ordinary ses
 Set localHostSocket and sessionDir in web.json to use a local Host for every session.
 --auto-name lets a model name each chat at its first prompt, a compaction, or a
 fork's first prompt; it is off by default because every name is one model call.
---no-auto-name states the default explicitly.";
+--no-auto-name states the default explicitly.
+--relay dials out to a relay Worker (see relay/README.md) and keeps the socket
+open, so this workspace is reachable from anywhere without a port forward.
+--relay-token pins the URL secret instead of the generated one stored in
+~/.rpi-webui/relay-token. RPI_WEB_RELAY and RPI_WEB_RELAY_TOKEN also work.";
 
 pub const AGENT_DIR_ENV: &str = "RPI_CODING_AGENT_DIR";
 
@@ -95,6 +100,10 @@ struct FileConfig {
     auto_name: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_catalog: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay_token: Option<String>,
 }
 
 impl FileConfig {
@@ -161,6 +170,27 @@ impl FileConfig {
         if let Some(native_catalog) = self.native_catalog {
             config.native_catalog = native_catalog;
         }
+        if let Some(endpoint) = self.relay {
+            let token = self.relay_token.or_else(crate::relay::token_from_env);
+            config.relay = Some(crate::relay::RelayConfig::new(
+                &endpoint,
+                token.as_deref(),
+                relay_token_path(home),
+            )?);
+        } else if let Some(token) = self.relay_token {
+            // A token alone only makes sense as an override for an endpoint a
+            // lower-precedence file already set.
+            let relay = config
+                .relay
+                .as_mut()
+                .ok_or("--relay-token needs --relay, relay in webui.json, or RPI_WEB_RELAY")?;
+            let token = crate::relay::RelayConfig::new(
+                &relay.endpoint,
+                Some(&token),
+                relay.token_path.clone(),
+            )?;
+            *relay = token;
+        }
         if let Some(hosts) = self.allowed_hosts {
             let hosts: Vec<_> = hosts.into_iter().map(|s| s.trim().to_string()).collect();
             if hosts.is_empty()
@@ -176,6 +206,13 @@ impl FileConfig {
         }
         Ok(())
     }
+}
+
+/// Where the relay token lives. Resolved against the service user's home so a
+/// test or an embedded host never writes to the real one.
+fn relay_token_path(home: Option<&Path>) -> PathBuf {
+    home.map(|home| home.join(".rpi-webui").join("relay-token"))
+        .unwrap_or_else(crate::relay::default_token_path)
 }
 
 fn resolve_path(base: &Path, path: &Path) -> Result<PathBuf, String> {
@@ -252,7 +289,15 @@ fn configure_with_agent(
     home: Option<&Path>,
     agent_dir: Option<&Path>,
 ) -> Result<(Launch, Option<String>), String> {
-    let mut args = args.into_iter().peekable();
+    // `--relay=host` and `--relay host` are both accepted, as is every other
+    // value flag: a leading `--name=value` is split before parsing.
+    let args = args.into_iter().flat_map(|arg| match arg.split_once('=') {
+        Some((name, value)) if name.starts_with("--") => {
+            vec![name.to_string(), value.to_string()]
+        }
+        _ => vec![arg],
+    });
+    let mut args = args.peekable();
     let mut area = None;
     let mut cli = FileConfig::default();
     let mut additional_projects = Vec::new();
@@ -286,6 +331,8 @@ fn configure_with_agent(
                     "--session-dir",
                     "--registry",
                     "--session-timeout",
+                    "--relay",
+                    "--relay-token",
                 ]
                 .contains(&arg.as_str())
                 {
@@ -312,6 +359,8 @@ fn configure_with_agent(
                                 .map_err(|_| "--port requires a number from 0 to 65535")?,
                         )
                     }
+                    "--relay" => cli.relay = Some(value),
+                    "--relay-token" => cli.relay_token = Some(value),
                     "--session-dir" => cli.session_dir = Some(value.into()),
                     "--registry" => cli.registry = Some(value.into()),
                     "--session-timeout" => {
@@ -362,6 +411,8 @@ fn configure_with_agent(
                 .then_some(config.session_timeout_seconds.unwrap_or_default()),
             // Off is the default, so only an explicit opt-in needs recording.
             auto_name: config.auto_name.then_some(true),
+            relay: config.relay.as_ref().map(|relay| relay.endpoint.clone()),
+            relay_token: None,
         };
         std::fs::create_dir_all(file.parent().ok_or("config requires a parent directory")?)
             .map_err(|e| format!("{}: {e}", file.display()))?;
@@ -401,6 +452,17 @@ fn configure_with_agent(
     }
     cli.apply(&mut config, &mut area, cwd, home)?;
     config.projects.extend(additional_projects);
+    // A shell profile can switch remote access on without editing webui.json;
+    // a file or flag still wins over the environment.
+    if config.relay.is_none() {
+        if let Some((endpoint, token)) = crate::relay::from_env() {
+            config.relay = Some(crate::relay::RelayConfig::new(
+                &endpoint,
+                token.as_deref(),
+                relay_token_path(home),
+            )?);
+        }
+    }
     Ok((Launch::Run(Box::new(config)), area))
 }
 
@@ -471,6 +533,68 @@ mod tests {
                 .starts_with("rpi-web-config-"));
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn remote_relay_access_is_opt_in_and_the_flag_beats_the_file() {
+        let f = Fixture::new();
+        assert!(f.run(&[]).relay.is_none(), "off by default");
+        assert!(
+            f.launch(&["--relay-token", "abcdef0123456789abcdef0123456789"])
+                .is_err(),
+            "a token alone has nothing to attach to"
+        );
+        assert!(f.launch(&["--relay", "ftp://example.com"]).is_err());
+        assert!(f.launch(&["--relay", ""]).is_err());
+
+        f.write(
+            "work/.rpi/webui.json",
+            r#"{"relay": "from-file.example.com"}"#,
+        );
+        let file = f.run(&[]).relay.expect("the file enables the relay");
+        assert_eq!(file.authority(), "from-file.example.com");
+        assert_eq!(file.token.len(), 64, "a minted token carries 256 bits");
+        assert!(
+            file.token_path.starts_with(f.0.join("home")),
+            "the token follows the configured home, not the real one"
+        );
+        assert_eq!(
+            f.run(&[]).relay.expect("still enabled").token,
+            file.token,
+            "the public URL survives a restart"
+        );
+
+        let flag = f
+            .run(&[
+                "--relay",
+                "https://from-flag.example.com",
+                "--relay-token",
+                "abcdef0123456789abcdef0123456789",
+            ])
+            .relay
+            .expect("the flag enables the relay");
+        assert_eq!(flag.authority(), "from-flag.example.com");
+        assert_eq!(flag.token, "abcdef0123456789abcdef0123456789");
+        assert_eq!(
+            flag.public_url(),
+            "https://from-flag.example.com/?k=abcdef0123456789abcdef0123456789"
+        );
+
+        // `--flag=value` and `--flag value` parse the same.
+        let inline = f
+            .run(&[
+                "--relay=https://from-flag.example.com",
+                "--relay-token=abcdef0123456789abcdef0123456789",
+            ])
+            .relay
+            .expect("the inline form enables the relay");
+        assert_eq!(inline.public_url(), flag.public_url());
+        assert_eq!(inline.agent_url(), flag.agent_url());
+        assert_eq!(
+            f.run(&["--port=3456"]).port,
+            3456,
+            "an inline value works for every value flag"
+        );
     }
 
     #[test]

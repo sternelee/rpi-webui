@@ -22,11 +22,25 @@ pub(crate) fn page(
             .collect::<String>()
     };
     format!(
-        "\n  rpi Web Server v{}\n  ================================================\n\n  Status      Running\n  Listen IP   {}\n  Port        {}\n  Open        http://{}\n  Project     {}\n  Password    {}\n  Host rules  {}\n\n  Open the URL in your browser to use the workspace.\n  Keep this terminal open. Press Ctrl+C to stop.\n",
+        "\n  rpi Web Server v{}\n  ================================================\n\n  Status      Running\n  Listen IP   {}\n  Port        {}\n  Open        http://{}\n  Project     {}\n  Password    {}\n  Host rules  {}\n{}\n  Open the URL in your browser to use the workspace.\n  Keep this terminal open. Press Ctrl+C to stop.\n",
         env!("CARGO_PKG_VERSION"), address.ip(), address.port(), browser,
         clean(&config.project.display().to_string()),
         if password { "Enabled" } else { "Not configured" },
         clean(&hosts.join(", ")),
+        relay_section(config),
+    )
+}
+
+/// Remote-access lines, or an empty block when the relay is off.
+fn relay_section(config: &AppConfig) -> String {
+    let Some(relay) = &config.relay else {
+        return String::new();
+    };
+    format!(
+        "\n  Remote      {}\n  Relay       {}\n  Relay token {}\n",
+        relay.public_url(),
+        relay.authority(),
+        relay.token_path.display(),
     )
 }
 

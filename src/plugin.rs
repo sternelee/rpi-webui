@@ -72,6 +72,14 @@ fn append_service_flags(host: Host, args: &mut Vec<String>) {
         flag_value(host, "port"),
         flag_value(host, "session-timeout"),
     ));
+    // Remote access is a service option too, so `rpi --web --relay=host` parses
+    // through the same path as `rpi-webui --relay host`.
+    for (flag, forwarded) in [("relay", "--relay"), ("relay-token", "--relay-token")] {
+        if let Some(value) = flag_value(host, flag) {
+            args.push(forwarded.into());
+            args.push(value);
+        }
+    }
     // Naming is opt-in, so both directions must be forwarded: `--auto-name`
     // turns it on for this run and `--no-auto-name` overrides an enabled
     // `webui.json`. An unregistered host flag is boolean true, never invented.
@@ -362,6 +370,16 @@ fn register(api: &PluginApi) -> i32 {
             StbStringRef::from_str(
                 "Let a model name chats (overrides webui.json), used with --webserver",
             ),
+        );
+        let _ = register_flag(
+            StbStringRef::from_str("relay"),
+            StbStringRef::from_str(
+                "Public relay host for remote access (overrides webui.json), used with --webserver",
+            ),
+        );
+        let _ = register_flag(
+            StbStringRef::from_str("relay-token"),
+            StbStringRef::from_str("Pin the relay URL secret instead of the stored token"),
         );
         let _ = register_flag(
             StbStringRef::from_str("no-auto-name"),

@@ -187,6 +187,30 @@ environment variables:
   `RPI_PROMPT_SUGGEST_CONTEXT`, `RPI_PROMPT_SUGGEST_LANGUAGE`,
   `RPI_PROMPT_SUGGEST_RPI_BIN`, `RPI_PROMPT_SUGGEST_EXTRA_ARGS`.
 
+## Remote access through a relay
+
+`rpi --web` binds loopback by default. To reach it from anywhere without a
+port forward, a VPN or a public address, point it at the relay Worker in
+[`relay/`](relay/README.md):
+
+```sh
+cd relay && npm install && npx wrangler deploy   # https://rpi-webui-relay.<you>.workers.dev
+cd .. && rpi --web --relay=rpi-webui-relay.<you>.workers.dev
+```
+
+The banner prints a link such as
+`https://rpi-webui-relay.<you>.workers.dev/?k=4f2c…`. Open it once: the Worker
+stores the key as an HttpOnly cookie and redirects to `/`, so the workspace
+runs at the relay's root path and every later request is ordinary. HTTP, SSE
+and WebSockets all ride the one outbound socket the desktop keeps open, and a
+dropped connection reconnects on its own.
+
+The key is minted once and kept in `~/.rpi-webui/relay-token` (mode `0600`). It
+is the password for this desktop — delete it to revoke every link, or pin one with
+`--relay-token` / `RPI_WEB_RELAY_TOKEN`. `{"relay": "host"}` in `webui.json`
+and `RPI_WEB_RELAY` work too. See [`relay/README.md`](relay/README.md) for the
+wire protocol, limits and what the relay can see.
+
 ## Verification
 
 - `rpi-extcore`: 571 unit tests pass, including a new test proving unregistered
@@ -194,8 +218,7 @@ environment variables:
   default mode remains registry-only.
 - `rpi-web`: 36 unit tests pass (no regression).
 - `rpi-webui`: 36 unit tests pass; frontend `tsc --noEmit` and `vite build`
-  pass.
-- Live check on macOS (`rpi 1.0.1`): 20 native projects and 104 CLI sessions
+  pass.- Live check on macOS (`rpi 1.0.1`): 20 native projects and 104 CLI sessions
   listed from `~/.rpi/sessions` with no `~/.rpi-webui/` directory created.
 
 ## License

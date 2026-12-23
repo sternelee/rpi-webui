@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rpi-webui-relay",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-06-01",
+  // SQLite-backed Durable Objects run on the Workers Free plan and keep an
+  // idle tunnel free: the desktop socket hibernates between requests.
+  "durable_objects": {
+    "bindings": [{ "name": "TUNNEL", "class_name": "TunnelDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TunnelDO"] }],
+  // Custom domain. Wrangler creates the DNS record and certificate on deploy,
+  // so this also works where a resolver intercepts the shared workers.dev zone.
+  // Setting a route disables the *.workers.dev hostname unless `workers_dev`
+  // is `true`.
+  "routes": [{ "pattern": "pi-webui.leeapp.dev", "custom_domain": true }],
+  "vars": {},
+  "observability": { "enabled": true }
+}

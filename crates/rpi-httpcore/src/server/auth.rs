@@ -26,6 +26,19 @@ pub(super) fn configured_password(config: &AppConfig) -> Option<String> {
 }
 
 pub(super) fn allowed_hosts(config: &AppConfig) -> Vec<String> {
+    let mut hosts = configured_hosts(config);
+    // A relay forwards the browser's own Host and Origin, so the host it serves
+    // this workspace on is part of the policy even when a list is configured.
+    for host in &config.extra_allowed_hosts {
+        let host = host.trim().to_ascii_lowercase();
+        if !host.is_empty() && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
+fn configured_hosts(config: &AppConfig) -> Vec<String> {
     let (primary, legacy) = if config.service_name == "rpi-web" {
         ("RPI_WEB_ALLOWED_HOSTS", "RPI_HTTP_ALLOWED_HOSTS")
     } else {
