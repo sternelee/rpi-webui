@@ -16089,6 +16089,47 @@ test.describe("conversation timeline", () => {
     }
   });
 
+  test("stays open for every session once opened and after a reload", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockHost(page, { additionalSessions: 1 });
+    await snapshot(page, turns("one", 2));
+    await page.route(
+      (url) => url.pathname === "/api/v1/sessions/session-2/snapshot",
+      (route) =>
+        route.fulfill({
+          json: {
+            sessionId: "session-2",
+            status: "ready",
+            messages: turns("two", 3),
+            events: [],
+            lastSeq: 4,
+            hasMore: false,
+          },
+        }),
+    );
+    await page.goto("/");
+    await page
+      .locator(".project-session-link")
+      .filter({ hasText: "Recent session 1" })
+      .click();
+    await expect(page.locator(".toolbar h1")).toHaveText("Recent session 1");
+    await expect(timelineToggle(page)).toHaveAttribute("aria-expanded", "false");
+    await openTimeline(page);
+    await expect(nodes(page)).toHaveCount(3);
+    await page
+      .locator(".project-session-link")
+      .filter({ hasText: "Mock session" })
+      .click();
+    await expect(page.locator(".toolbar h1")).toHaveText("Mock session");
+    await expect(timelineToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(nodes(page)).toHaveCount(2);
+    await page.reload();
+    await expect(timelineToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(nodes(page)).toHaveCount(2);
+  });
+
   test("desktop narrow rail previews user turns and roves focus without navigating until activation", async ({
     page,
   }) => {
@@ -16567,14 +16608,13 @@ test.describe("conversation timeline", () => {
       await page.keyboard.press("Enter");
       await expect(page.locator(".toolbar h1")).toHaveText("New session");
       await expect.poll(() => waiting).toBe(true);
-      await expect(page.locator(".conversation-timeline")).toHaveCount(0);
-      // Reopen by keyboard while the old session pointer remains held.
-      await timelineToggle(page).focus();
-      await page.keyboard.press("Enter");
+      // The timeline is a reading mode: once opened it stays open for every
+      // session, including the new one, without being reopened by hand.
       await expect(timelineToggle(page)).toHaveAttribute(
         "aria-expanded",
         "true",
       );
+      await expect(page.locator(".conversation-timeline")).toHaveCount(1);
       await expect(nodes(page)).toHaveCount(1);
       await expect(list).not.toHaveAttribute("data-scrubbing");
       await page.mouse.up();
@@ -16602,7 +16642,7 @@ test.describe("conversation timeline", () => {
         .filter({ hasText: "Mock session" })
         .click();
       await expect(page.locator(".toolbar h1")).toHaveText("Mock session");
-      await openTimeline(page);
+      await expect(timelineToggle(page)).toHaveAttribute("aria-expanded", "true");
       await expect(nodes(page)).toHaveCount(2);
       await expect(page.getByRole("tooltip")).toHaveCount(0);
       const restoredTargets = await nodes(page).evaluateAll((elements) =>

@@ -538,6 +538,29 @@ kbd {
   }
 }
 
+/* Collapsing projects hands the tree's height to the recent list. */
+.workspace .project-navigation.projects-collapsed .recent-sessions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.workspace .project-navigation.projects-collapsed .recent-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.workspace .project-navigation.projects-collapsed .recent-session-list {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* Section headings (Projects, Archived) */
 .workspace .project-section-heading {
   position: sticky;
@@ -552,6 +575,26 @@ kbd {
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
+}
+.workspace .project-section-title {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.workspace .project-section-title .project-section-toggle {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  margin-left: -4px;
+  border-radius: 6px;
+  color: var(--fh-faint);
+}
+@media (hover: hover) {
+  .workspace .project-section-title .project-section-toggle:hover:not(:disabled) {
+    background: var(--fh-hover);
+    color: var(--fh-ink);
+  }
 }
 .workspace .project-section-heading .icon-button {
   width: 24px;
@@ -1074,7 +1117,7 @@ kbd {
 }
 .workspace .prose th,
 .workspace .prose td {
-  padding: 6px 16px 6px 0;
+  padding: 6px 16px 6px 6px;
   border-bottom: 1px solid var(--fh-hair);
   text-align: left;
   vertical-align: top;

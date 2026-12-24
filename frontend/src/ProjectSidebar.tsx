@@ -1016,6 +1016,15 @@ export function ProjectSidebar({
   // The inline recent list is a shortcut; collapsing it gives the project tree
   // its height back without losing cross-project recency.
   const [recentOpen, setRecentOpen] = useState(true);
+  // Collapsing the project tree hands its height to the recent list, which is
+  // the only thing that benefits from the extra room.
+  const [projectsOpen, setProjectsOpen] = useState(() => {
+    try {
+      return localStorage.getItem("rpi-projects-collapsed") !== "true";
+    } catch {
+      return true;
+    }
+  });
   const [menuPosition, setMenuPosition] = useState<MenuAnchor | null>(null);
   // One menu is open at a time, so one ref covers both the session and project
   // menus.
@@ -1031,6 +1040,16 @@ export function ProjectSidebar({
       /* optional preference */
     }
   }, [collapsed]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "rpi-projects-collapsed",
+        String(!projectsOpen),
+      );
+    } catch {
+      /* optional preference */
+    }
+  }, [projectsOpen]);
   useEffect(() => {
     if (!openMenu) return;
     const close = (event: PointerEvent) => {
@@ -1387,7 +1406,9 @@ export function ProjectSidebar({
     }
   }
   return (
-    <div className={`project-navigation${selectMode ? " selecting" : ""}`}>
+    <div
+      className={`project-navigation${selectMode ? " selecting" : ""}${projectsOpen ? "" : " projects-collapsed"}`}
+    >
       {selectMode && (
         <div className="session-selection-bar" role="toolbar">
           <span>
@@ -1501,9 +1522,48 @@ export function ProjectSidebar({
         </section>
       )}
       <div className="project-section-heading">
-        <span>
-          {archived ? (zh ? "已归档" : "Archived") : zh ? "项目" : "Projects"}
-        </span>
+        <div className="project-section-title">
+          <button
+            type="button"
+            className="icon-button project-section-toggle"
+            aria-label={
+              projectsOpen
+                ? zh
+                  ? "收起项目列表"
+                  : "Collapse projects"
+                : zh
+                  ? "展开项目列表"
+                  : "Expand projects"
+            }
+            title={
+              projectsOpen
+                ? zh
+                  ? "收起项目列表"
+                  : "Collapse projects"
+                : zh
+                  ? "展开项目列表"
+                  : "Expand projects"
+            }
+            aria-expanded={projectsOpen}
+            aria-controls="sidebar-project-tree"
+            onClick={() => setProjectsOpen((open) => !open)}
+          >
+            {projectsOpen ? (
+              <ChevronDown size={12} />
+            ) : (
+              <ChevronRight size={12} />
+            )}
+          </button>
+          <span>
+            {archived
+              ? zh
+                ? "已归档"
+                : "Archived"
+              : zh
+                ? "项目"
+                : "Projects"}
+          </span>
+        </div>
         <div>
           <button
             className={`icon-button ${archived ? "selected" : ""}`}
@@ -1541,10 +1601,12 @@ export function ProjectSidebar({
           )}
         </div>
       </div>
-      <nav
-        className="project-tree"
-        aria-label={zh ? "项目与会话" : "Projects and chats"}
-      >
+      {projectsOpen && (
+        <nav
+          id="sidebar-project-tree"
+          className="project-tree"
+          aria-label={zh ? "项目与会话" : "Projects and chats"}
+        >
         {groups.map((project) => {
           const chats = sessions
             .filter(
@@ -1714,7 +1776,8 @@ export function ProjectSidebar({
             </section>
           );
         })}
-      </nav>
+        </nav>
+      )}
       {selectMode && (
         <div className="session-bulk-actions" role="toolbar">
           <button

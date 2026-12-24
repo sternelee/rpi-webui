@@ -985,7 +985,6 @@ export default function App() {
   // Carry a blocked-link explanation through the first conversation reset.
   const initialSelectionError = useRef("");
   const [sessionId, setSessionId] = useState("");
-  const [timelineOpen, setTimelineOpen] = useState(false);
   const [immersive, setImmersive] = useState(false);
   // Mobile keeps the whole page visible (including the composer) and only
   // asks the browser to hide its own chrome. Desktop keeps the CSS immersive
@@ -998,9 +997,27 @@ export default function App() {
   // draw that row themselves and must keep the untouched 0.1.85 behaviour.
   const huaweiFullscreen = browserFullscreen && isHuaweiBrowser();
   const immersiveActionsRef = useRef<{ exit: () => void } | null>(null);
+  // The timeline is a reading mode, not a per-conversation scratch pad: once
+  // opened it stays open across session switches, and survives reloads. The
+  // only walls are an explicit toggle and immersive view, which snapshots and
+  // restores it.
+  const [timelineOpen, setTimelineOpen] = useState(() => {
+    try {
+      return localStorage.getItem("rpi-conversation-timeline") === "true";
+    } catch {
+      return false;
+    }
+  });
   useEffect(() => {
-    setTimelineOpen(false);
-  }, [sessionId]);
+    try {
+      localStorage.setItem(
+        "rpi-conversation-timeline",
+        String(timelineOpen),
+      );
+    } catch {
+      /* optional preference */
+    }
+  }, [timelineOpen]);
 
   useEffect(() => {
     if (!immersive) return;
