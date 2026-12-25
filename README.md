@@ -153,12 +153,13 @@ result appears as dim ghost text in an empty composer.
 The suggestion is only shown while the composer is empty. Press **Tab** (or
 tap the **Use** / **采用** button, which is shown on mobile where the soft
 keyboard has no Tab key) to accept it into the draft; the caret moves to the
-end. Keep typing to ignore it. Existing drafts are never overwritten.
+end. Typing hides it until the composer is cleared again, which shows the same
+suggestion once more. Existing drafts are never overwritten.
 
 ![Suggestion accepted into the composer after pressing Tab](docs/screenshots/ghost-suggestion-accepted.png)
 
 Suggestion requests are triggered only for successful, non-aborted,
-non-compacted settlements. Typing, submitting, starting a new run, or switching
+non-compacted settlements. Submitting, starting a new run, or switching
 sessions clears the ghost state and discards any in-flight result.
 
 ### Configuration

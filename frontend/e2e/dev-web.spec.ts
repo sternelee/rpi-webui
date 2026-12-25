@@ -21571,3 +21571,36 @@ test("settings describe the default service with smart names off", async ({
     settings.getByText(/The model names a chat after its first prompt/),
   ).toHaveCount(0);
 });
+
+test("clearing the composer shows the next-prompt suggestion again", async ({
+  page,
+}) => {
+  await mockHost(page, {
+    snapshotMessages: [
+      { role: "user", entryId: "u-1", content: "Explain the failure" },
+      {
+        role: "assistant",
+        entryId: "a-1",
+        content: [
+          { type: "text", text: "The failure came from a stale lease." },
+        ],
+      },
+    ],
+    liveEvents:
+      'event: ready\ndata: {"type":"ready"}\n\nid: 5\nevent: agent_settled\ndata: {"type":"agent_settled","runId":"suggestion-run","outcome":"completed"}\n\n',
+  });
+  await page.route("**/api/v1/prompt-suggestion", (route) =>
+    route.fulfill({ json: { suggestion: "Try the relay deploy again" } }),
+  );
+  await page.goto("/");
+  const ghost = page.locator(".composer-ghost");
+  await expect(ghost).toContainText("Try the relay deploy again");
+  const composer = page.locator(".composer textarea").first();
+  await composer.fill("half-typed prompt");
+  await expect(ghost).toHaveCount(0);
+  await composer.fill("");
+  await expect(ghost).toContainText("Try the relay deploy again");
+  // Enter on an empty composer sends nothing, so it must not discard it.
+  await composer.press("Enter");
+  await expect(ghost).toContainText("Try the relay deploy again");
+});

@@ -1517,13 +1517,21 @@ export default function App() {
     targetSession = activeSessionRef.current,
   ) {
     if (targetSession === activeSessionRef.current) {
+      // Keep the suggestion in state: it is hidden by the `draft.length === 0`
+      // guard while typing, so clearing the composer shows it again instead of
+      // losing it for the rest of the session.
       setDraft(value);
-      setGhostSuggestion(null);
     }
     if (!targetSession) return;
     if (value.length > 0) draftBySession.current.set(targetSession, value);
     else draftBySession.current.delete(targetSession);
     saveDrafts(draftBySession.current);
+  }
+
+  function clearGhostSuggestion() {
+    suggestionSeq.current += 1;
+    suggestionAbort.current?.abort();
+    setGhostSuggestion(null);
   }
 
   useEffect(() => {
@@ -5303,6 +5311,9 @@ export default function App() {
     const arg = rest.join(" ").trim();
     if (!slashCommands.some((command) => command.name === name)) return;
     if (!canWriteSession() && !LOCAL_SLASH_COMMANDS.has(name)) return;
+    // A command changes runtime state, so a suggestion for the previous state
+    // must not come back when the composer is cleared.
+    clearGhostSuggestion();
     updateDraft("");
     setError("");
     try {
@@ -5620,6 +5631,7 @@ export default function App() {
     const target = sessionId;
     const navigation = navigationRevision.current;
     const message = draft;
+    clearGhostSuggestion();
     desktopSendingRef.current = true;
     setDesktopSending(true);
     setError("");
@@ -5657,9 +5669,6 @@ export default function App() {
 
   async function submit(event?: FormEvent, forceContinue = false) {
     event?.preventDefault();
-    suggestionSeq.current += 1;
-    suggestionAbort.current?.abort();
-    setGhostSuggestion(null);
     if (
       stopRequest.current === navigationRevision.current ||
       uploadScope.current?.pending
@@ -5699,10 +5708,12 @@ export default function App() {
     }
     if (!canWriteSession() || (!forceContinue && !sessionHydrated)) return;
     if (composerContinue && interrupted && supported.has("resume_pending")) {
+      clearGhostSuggestion();
       await resumePending();
       return;
     }
     if (!supported.has("prompt")) return;
+    clearGhostSuggestion();
     const attachedText = attachments.length
       ? `\n\n${t("attachedFiles")}:\n${attachments.map((file) => `- ${file.path}`).join("\n")}`
       : "";
